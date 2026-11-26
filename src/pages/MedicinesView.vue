@@ -49,6 +49,7 @@ interface Medicine {
   minStock: number
   prescription: boolean
   imageUrl: string | null
+  barcodeImageUrl: string | null
 }
 interface Option { id: string; name: string }
 
@@ -163,12 +164,41 @@ const newMed = reactive({ ...blankForm })
 const imageFile = ref<File | null>(null)
 const imagePreview = ref('')
 const imageInput = ref<HTMLInputElement | null>(null)
+const barcodeImageFile = ref<File | null>(null)
+const barcodeImagePreview = ref('')
+const barcodeImageInput = ref<HTMLInputElement | null>(null)
 
-function clearSelectedImage() {
+function clearProductImageSelection() {
   if (imagePreview.value.startsWith('blob:')) URL.revokeObjectURL(imagePreview.value)
   imageFile.value = null
   imagePreview.value = ''
   if (imageInput.value) imageInput.value.value = ''
+}
+
+function clearBarcodeImageSelection() {
+  if (barcodeImagePreview.value.startsWith('blob:')) URL.revokeObjectURL(barcodeImagePreview.value)
+  barcodeImageFile.value = null
+  barcodeImagePreview.value = ''
+  if (barcodeImageInput.value) barcodeImageInput.value.value = ''
+}
+
+function clearSelectedImage() {
+  clearProductImageSelection()
+  clearBarcodeImageSelection()
+}
+
+function onBarcodeImageSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
+    toast.show(t('toasts.medicines.invalidImageType'), 'error')
+    input.value = ''
+    return
+  }
+  if (barcodeImagePreview.value.startsWith('blob:')) URL.revokeObjectURL(barcodeImagePreview.value)
+  barcodeImageFile.value = file
+  barcodeImagePreview.value = URL.createObjectURL(file)
 }
 
 function onImageSelected(event: Event) {
@@ -187,7 +217,7 @@ function onImageSelected(event: Event) {
     return
   }
 
-  clearSelectedImage()
+  clearProductImageSelection()
   imageFile.value = file
   imagePreview.value = URL.createObjectURL(file)
 }
@@ -282,6 +312,17 @@ async function saveMedicine() {
         `/medicines/${savedMedicine.id}/image`,
         imageFile.value,
         { headers: { 'Content-Type': imageFile.value.type } },
+      )
+      savedMedicine = data
+      const index = medicines.value.findIndex((x) => x.id === data.id)
+      if (index !== -1) medicines.value[index] = data
+    }
+
+    if (barcodeImageFile.value) {
+      const { data } = await api.post<Medicine>(
+        `/medicines/${savedMedicine.id}/barcode-image`,
+        barcodeImageFile.value,
+        { headers: { 'Content-Type': barcodeImageFile.value.type } },
       )
       savedMedicine = data
       const index = medicines.value.findIndex((x) => x.id === data.id)
@@ -408,6 +449,12 @@ const money = formatMoney
             <TextInput v-model="newMed.barcode" :label="t('pages.medicines.barcode')" placeholder="8901030865068" />
             <TextInput v-model="newMed.sku" :label="t('pages.medicines.sku')" placeholder="AMX-500-CAP" />
             <div class="space-y-2">
+              <label for="medicine-barcode-image" class="block text-xs font-medium text-slate-700 dark:text-slate-300">Barcode image</label>
+              <input id="medicine-barcode-image" ref="barcodeImageInput" type="file" accept="image/jpeg,image/png,image/webp" class="w-full text-sm" @change="onBarcodeImageSelected" />
+              <img v-if="barcodeImagePreview || editing?.barcodeImageUrl" :src="barcodeImagePreview || editing?.barcodeImageUrl || ''" alt="Barcode preview" class="h-16 max-w-48 object-contain" />
+              <p class="text-xs text-slate-400">Upload a barcode picture (JPG, PNG, or WebP; max 5 MB).</p>
+            </div>
+            <div class="space-y-2">
               <label for="medicine-image" class="block text-xs font-medium text-slate-700 dark:text-slate-300">{{ t('pages.medicines.image') }}</label>
               <input
                 id="medicine-image"
@@ -479,6 +526,10 @@ const money = formatMoney
         <div class="grid grid-cols-2 gap-5">
           <div class="space-y-3">
             <DetailRow :label="t('pages.medicines.barcode')" :value="viewMed.barcode || '—'" mono />
+        <div v-if="viewMed.barcodeImageUrl" class="space-y-2">
+          <div class="text-xs font-medium text-slate-500">Barcode image</div>
+          <img :src="viewMed.barcodeImageUrl" :alt="`${viewMed.name} barcode`" class="max-h-24 max-w-full object-contain border rounded p-2" />
+        </div>
             <DetailRow :label="t('pages.medicines.sku')" :value="viewMed.sku || '—'" mono />
             <DetailRow :label="t('pages.medicines.manufacturer')" :value="viewMed.manufacturer || '—'" />
             <DetailRow :label="t('common.supplier')" :value="viewMed.supplier || '—'" />

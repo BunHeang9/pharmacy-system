@@ -117,9 +117,11 @@ model Category {
   name        String   @unique
   description String?
   icon        String?
+  imageUrl    String?
   isActive    Boolean  @default(true) // ມີຢາຢູ່ → ຫ້າມລຶບ, ປິດການໃຊ້ງານແທນ
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+
 
   medicines Medicine[]
 }
@@ -160,6 +162,7 @@ model Medicine {
   sku                  String? @unique
   manufacturer         String?
   imageUrl             String?
+  barcodeImageUrl      String?
   purchasePrice        Decimal @default(0) @db.Decimal(12, 2)
   sellingPrice         Decimal @default(0) @db.Decimal(12, 2)
   taxRate              Decimal @default(0) @db.Decimal(5, 2)

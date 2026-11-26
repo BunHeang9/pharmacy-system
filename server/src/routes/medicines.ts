@@ -79,11 +79,16 @@ const toDto = (m: any) => {
     nextExpiry,
     batchCount: batches.length,
     imageUrl: m.imageUrl,
+    barcodeImageUrl: m.barcodeImageUrl,
   };
 };
 const imageDirectory = path.join(
   process.env.UPLOAD_DIR || path.resolve(process.cwd(), "uploads"),
   "medicines",
+);
+const barcodeImageDirectory = path.join(
+  process.env.UPLOAD_DIR || path.resolve(process.cwd(), "uploads"),
+  "medicine-barcodes",
 );
 const imageTypes: Record<string, string> = {
   "image/jpeg": ".jpg",
@@ -169,6 +174,43 @@ medicinesRouter.post(
       await rm(path.join(imageDirectory, path.basename(medicine.imageUrl)), {
         force: true,
       });
+    }
+    res.json(toDto(updated));
+  }),
+);
+
+medicinesRouter.post(
+  "/:id/barcode-image",
+  requireRole(...NOT_CLERK),
+  raw({ type: Object.keys(imageTypes), limit: "5mb" }),
+  asyncHandler(async (req, res) => {
+    const contentType = req.headers["content-type"] ?? "";
+    const extension = imageTypes[contentType];
+    if (!extension || !Buffer.isBuffer(req.body)) {
+      res.status(400).json({ code: "INVALID_IMAGE", error: "Unsupported image" });
+      return;
+    }
+    const medicine = await prisma.medicine.findUnique({ where: { id: req.params.id } });
+    if (!medicine || !medicine.isActive) {
+      res.status(404).json({ code: "NOT_FOUND", error: "Medicine not found" });
+      return;
+    }
+    const filename = `${randomUUID()}${extension}`;
+    await mkdir(barcodeImageDirectory, { recursive: true });
+    await writeFile(path.join(barcodeImageDirectory, filename), req.body);
+    let updated;
+    try {
+      updated = await prisma.medicine.update({
+        where: { id: medicine.id },
+        data: { barcodeImageUrl: `/uploads/medicine-barcodes/${filename}` },
+        include: withRels,
+      });
+    } catch (error) {
+      await rm(path.join(barcodeImageDirectory, filename), { force: true });
+      throw error;
+    }
+    if (medicine.barcodeImageUrl?.startsWith("/uploads/medicine-barcodes/")) {
+      await rm(path.join(barcodeImageDirectory, path.basename(medicine.barcodeImageUrl)), { force: true });
     }
     res.json(toDto(updated));
   }),

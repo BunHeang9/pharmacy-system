@@ -25,12 +25,14 @@ reportsRouter.get(
     const since = new Date(Date.now() - PERIOD_DAYS[period] * 24 * 60 * 60 * 1000)
 
     // ຄ່າຊື້ນັບສະເພາະໃບສັ່ງຊື້ທີ່ "ຮັບເຄື່ອງ" ແລ້ວ — PENDING ຍັງບໍ່ແມ່ນຄ່າໃຊ້ຈ່າຍຈິງ
-    const [sales, purchases] = await Promise.all([
+    const [sales, purchases, soldItems] = await Promise.all([
       prisma.sale.findMany({ where: { createdAt: { gte: since } }, select: { total: true } }),
-      prisma.purchase.findMany({ where: { createdAt: { gte: since }, status: 'RECEIVED' }, select: { total: true } }),
+      prisma.purchase.findMany({ where: { createdAt: { gte: since }, status: 'RECEIVED' }, select: { receivedTotal: true } }),
+      prisma.saleItem.findMany({ where: { sale: { createdAt: { gte: since } } }, select: { costOfGoods: true } }),
     ])
     const totalSales = sales.reduce((s, r) => s + Number(r.total), 0)
-    const totalPurchases = purchases.reduce((s, r) => s + Number(r.total), 0)
+    const totalPurchases = purchases.reduce((s, r) => s + Number(r.receivedTotal), 0)
+    const costOfGoods = soldItems.reduce((s, r) => s + Number(r.costOfGoods), 0)
 
     // ຍອດຂາຍ/ຊື້ 7 ມື້ຫຼ້າສຸດ — ໃຊ້ສະແດງ trend ລາຍວັນ, ບໍ່ອີງໃສ່ period ທີ່ເລືອກ
     const since7 = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
@@ -83,7 +85,7 @@ reportsRouter.get(
       period,
       totalSales: round2(totalSales),
       totalPurchases: round2(totalPurchases),
-      grossProfit: round2(totalSales - totalPurchases),
+      grossProfit: round2(totalSales - costOfGoods),
       txnCount: sales.length,
       salesByDay: salesByDay.map((d) => ({ ...d, sales: round2(d.sales), purchases: round2(d.purchases) })),
       salesByMonth: salesByMonth.map((m) => ({ ...m, sales: round2(m.sales) })),

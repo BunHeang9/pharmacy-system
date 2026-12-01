@@ -71,7 +71,7 @@ const atRiskQty = computed(() =>
 
 const TAB_VALUES = ['All', 'Expired', 'Critical', 'Expiring Soon', 'Safe']
 const TABS = computed(() =>
-  TAB_VALUES.map((v) => ({ value: v, label: v === 'All' ? t('pages.prescriptions.allStatuses') : t(`status.${v}`) })),
+  TAB_VALUES.map((v) => ({ value: v, label: v === 'All' ? t('pages.expiry.allStatuses') : t(`status.${v}`) })),
 )
 const activeTab = ref('All')
 

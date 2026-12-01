@@ -39,9 +39,11 @@ export async function deductFefo(
   }
 
   let remaining = quantity
+  let costOfGoods = 0
   for (const b of batches) {
     if (remaining <= 0) break
     const take = Math.min(remaining, b.quantity)
+    costOfGoods += take * Number(b.costPerBaseUnit)
     const newQty = b.quantity - take
     await tx.batch.update({ where: { id: b.id }, data: { quantity: newQty } })
     await tx.stockMovement.create({
@@ -49,4 +51,5 @@ export async function deductFefo(
     })
     remaining -= take
   }
+  return Math.round((costOfGoods + Number.EPSILON) * 100) / 100
 }

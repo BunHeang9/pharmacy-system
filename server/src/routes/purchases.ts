@@ -1,294 +1,68 @@
 import { Router } from 'express'
 import { z } from 'zod'
+import { Prisma } from '@prisma/client'
 import { prisma } from '../prisma'
 import { requireAuth, requireRole, NOT_CLERK } from '../middleware/auth'
-
 import { asyncHandler } from '../lib/asyncHandler'
-import { Prisma } from '@prisma/client'
-
 
 export const purchasesRouter = Router()
-purchasesRouter.use(requireAuth)
-purchasesRouter.use(requireRole(...NOT_CLERK))
+purchasesRouter.use(requireAuth, requireRole(...NOT_CLERK))
 
-const createSchema = z.object({
-  supplierId: z.string().min(1),
-  items: z
-    .array(
-      z.object({
-        medicineId: z.string().min(1),
-        quantity: z.coerce.number().int().positive(),
-        unitCost: z.coerce.number().min(0),
-        batchNo: z.string().min(1),
-        expiryDate: z.string().min(1),
-      }),
-    )
-    .min(1),
+const itemSchema = z.object({
+  medicineId: z.string().min(1), purchaseUnit: z.string().min(1), conversionFactor: z.coerce.number().int().positive(),
+  quantity: z.coerce.number().int().positive(), freeQuantity: z.coerce.number().int().min(0).default(0),
+  unitCost: z.coerce.number().min(0), discountPercent: z.coerce.number().min(0).max(100).default(0), taxRate: z.coerce.number().min(0).max(100).default(0),
 })
-type PurchaseInputItem = z.infer<typeof createSchema>["items"][number];
+const orderSchema = z.object({
+  supplierId: z.string().min(1), orderDate: z.string().optional(), expectedDelivery: z.string().nullable().optional(),
+  supplierInvoiceNo: z.string().optional(), notes: z.string().optional(), discountTotal: z.coerce.number().min(0).default(0), taxTotal: z.coerce.number().min(0).default(0),
+  amountPaid: z.coerce.number().min(0).default(0), paymentMethod: z.enum(['CASH','CARD','QR','OTHER']).default('CASH'), items: z.array(itemSchema).min(1), confirm: z.boolean().default(false),
+})
+const receiptSchema = z.object({ items: z.array(z.object({ purchaseItemId: z.string(), quantity: z.coerce.number().int().min(0), freeQuantity: z.coerce.number().int().min(0).default(0), batchNo: z.string().trim().min(1), expiryDate: z.string().min(1), unitCost: z.coerce.number().min(0) })).min(1), note: z.string().optional() })
 
-async function prepareLines(items: PurchaseInputItem[]) {
-  const medicines = await prisma.medicine.findMany({
-    where: { id: { in: [...new Set(items.map((item) => item.medicineId))] } },
-    select: { id: true, unitsPerPack: true },
-  });
-  const factorByMedicine = new Map(
-    medicines.map((medicine) => [medicine.id, medicine.unitsPerPack]),
-  );
-
-  return items.map((item) => ({
-    ...item,
-    unitsPerPack: factorByMedicine.get(item.medicineId) ?? 1,
-    lineTotal: item.quantity * item.unitCost,
-  }));
+const includeOrder = { supplier: true, createdBy: { select: { id: true, name: true } }, items: { include: { medicine: { select: { id: true, name: true, strength: true, unit: true, barcode: true } } } }, payments: true } as const
+const round = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
+function dto(p: any) {
+  return { id:p.id, purchaseNo:p.purchaseNo, supplier:p.supplier?.name ?? '', supplierId:p.supplierId, status:p.status, items:p.items.length, itemDetails:p.items.map((i:any)=>({id:i.id,medicineId:i.medicineId,medicine:i.medicine.name,strength:i.medicine.strength,baseUnit:i.medicine.unit,purchaseUnit:i.purchaseUnit,conversionFactor:i.conversionFactor,quantity:i.quantity,freeQuantity:i.freeQuantity,receivedQuantity:i.receivedQuantity,receivedFreeQuantity:i.receivedFreeQuantity,unitCost:Number(i.unitCost),discountPercent:Number(i.discountPercent),taxRate:Number(i.taxRate),lineTotal:Number(i.lineTotal),batchNo:i.batchNo,expiryDate:i.expiryDate?.toISOString().slice(0,10) ?? null})), subtotal:Number(p.subtotal), discountTotal:Number(p.discountTotal), taxTotal:Number(p.taxTotal), total:Number(p.total), receivedTotal:Number(p.receivedTotal), amountPaid:Number(p.amountPaid), paymentStatus:p.paymentStatus, date:p.orderDate.toISOString().slice(0,10), expectedDelivery:p.expectedDelivery?.toISOString().slice(0,10) ?? null, supplierInvoiceNo:p.supplierInvoiceNo, notes:p.notes, createdBy:p.createdBy?.name ?? '', receivedAt:p.receivedAt?.toISOString().slice(0,10) ?? null }
 }
-const toDto = (p: any) => ({
-  //toDto mean convert Purchase -> DTO(data transfer object)
-  id: p.id, //p mean purchase returned from Prisma
-  purchaseNo: p.purchaseNo, // mean get the purchase number
-  supplier: p.supplier?.name ?? null,
-  supplierId: p.supplierId,
-  status: p.status,
-  items: p.items.length,
-  subtotal: Number(p.subtotal),
-  total: Number(p.total),
-  date: p.createdAt.toISOString().slice(0, 10),
-  receivedAt: p.receivedAt ? p.receivedAt.toISOString().slice(0, 10) : null,
-});
+async function makeLines(tx: Prisma.TransactionClient, items: z.infer<typeof itemSchema>[]) {
+  const meds = await tx.medicine.findMany({ where:{id:{in:[...new Set(items.map(i=>i.medicineId))]}}, select:{id:true,unit:true,packUnit:true,unitsPerPack:true,packLevels:{where:{isActive:true},select:{name:true,conversionFactor:true}}} })
+  const byId = new Map(meds.map(m=>[m.id,m]))
+  return items.map(i=>{
+    const m=byId.get(i.medicineId); if(!m) throw new Error('Medicine not found')
+    const allowed = (i.conversionFactor===1 && i.purchaseUnit===(m.unit || 'unit')) || m.packLevels.some(l=>l.name===i.purchaseUnit && l.conversionFactor===i.conversionFactor) || (m.packUnit===i.purchaseUnit && m.unitsPerPack===i.conversionFactor)
+    if(!allowed) throw new Error(`Invalid purchase unit or conversion for ${i.purchaseUnit}`)
+    const gross=i.quantity*i.unitCost; const net=round(gross*(1-i.discountPercent/100)); const tax=round(net*i.taxRate/100)
+    return {...i,lineTotal:round(net+tax),baseQty:(i.quantity+i.freeQuantity)*i.conversionFactor}
+  })
+}
+async function audit(tx: Prisma.TransactionClient, purchaseId:string,userId:string,action:string,before?:unknown,after?:unknown){ await tx.purchaseAuditLog.create({data:{purchaseId,userId,action,before:before as Prisma.InputJsonValue|undefined,after:after as Prisma.InputJsonValue|undefined}}) }
+function paymentStatus(paid:number,total:number){ return paid<=0?'UNPAID':paid+0.005>=total?'PAID':'PARTIAL' }
 
-const withRels = { supplier: true, items: true } as const;
+purchasesRouter.get('/summary', asyncHandler(async(_req,res)=>{
+  const [open,received,unpaid]=await Promise.all([
+    prisma.purchase.aggregate({where:{status:{in:['ORDERED','PARTIALLY_RECEIVED']}},_count:{_all:true},_sum:{total:true}}),
+    prisma.purchaseReceipt.aggregate({where:{reversedAt:null,createdAt:{gte:new Date(new Date().getFullYear(),new Date().getMonth(),1)}},_sum:{total:true}}),
+    prisma.purchase.findMany({where:{status:{in:['RECEIVED','PARTIALLY_RECEIVED']}},select:{receivedTotal:true,amountPaid:true}}),
+  ]); res.json({openCount:open._count._all,openValue:Number(open._sum.total??0),receivedThisMonth:Number(received._sum.total??0),unpaid:unpaid.reduce((sum,p)=>sum+Math.max(0,Number(p.receivedTotal)-Number(p.amountPaid)),0)})
+}))
+purchasesRouter.get('/suppliers', asyncHandler(async(_req,res)=>{res.json(await prisma.supplier.findMany({where:{isActive:true},select:{id:true,name:true,contact:true,phone:true},orderBy:{name:'asc'}}))}))
+purchasesRouter.post('/suppliers', asyncHandler(async(req,res)=>{const s=z.object({name:z.string().trim().min(1),contact:z.string().optional(),phone:z.string().optional()}).parse(req.body);res.status(201).json(await prisma.supplier.create({data:s,select:{id:true,name:true,contact:true,phone:true}}))}))
+purchasesRouter.get('/medicines/:medicineId/pack-levels',asyncHandler(async(req,res)=>{const m=await prisma.medicine.findUnique({where:{id:req.params.medicineId},select:{id:true,unit:true,unitsPerPack:true,packUnit:true,packLevels:{where:{isActive:true},orderBy:{conversionFactor:'asc'}}}});if(!m){res.status(404).json({error:'Medicine not found'});return};const levels=[{name:m.unit||'unit',conversionFactor:1},...m.packLevels.map(({name,conversionFactor})=>({name,conversionFactor}))];if(m.packUnit&&m.unitsPerPack>1&&!levels.some(l=>l.name===m.packUnit))levels.push({name:m.packUnit,conversionFactor:m.unitsPerPack});res.json(levels)}))
+purchasesRouter.get('/medicines/:medicineId/last-price',asyncHandler(async(req,res)=>{const unit=typeof req.query.unit==='string'?req.query.unit:'';const actual=await prisma.purchaseReceiptItem.findFirst({where:{purchaseItem:{medicineId:req.params.medicineId,purchaseUnit:unit},receipt:{reversedAt:null}},orderBy:{receipt:{createdAt:'desc'}},select:{unitCost:true}});if(actual){res.json({unitCost:Number(actual.unitCost)});return};const planned=await prisma.purchaseItem.findFirst({where:{medicineId:req.params.medicineId,purchaseUnit:unit,purchase:{status:{in:['ORDERED','PARTIALLY_RECEIVED','RECEIVED']}}},orderBy:{purchase:{orderDate:'desc'}},select:{unitCost:true}});res.json({unitCost:planned?Number(planned.unitCost):null})}))
+purchasesRouter.post('/medicines/:medicineId/pack-levels',asyncHandler(async(req,res)=>{const v=z.object({name:z.string().trim().min(1),conversionFactor:z.coerce.number().int().positive()}).parse(req.body);res.status(201).json(await prisma.medicinePackLevel.upsert({where:{medicineId_name:{medicineId:req.params.medicineId,name:v.name}},create:{medicineId:req.params.medicineId,...v},update:{conversionFactor:v.conversionFactor,isActive:true}}))}))
+purchasesRouter.put('/medicines/:medicineId/selling-price',asyncHandler(async(req,res)=>{if(req.user!.role!=='ADMIN'&&req.user!.role!=='SUPER_ADMIN'){res.status(403).json({error:'Only admins can change selling prices'});return};const v=z.object({sellingPrice:z.coerce.number().min(0),packSellingPrice:z.coerce.number().min(0).nullable().optional(),reason:z.string().optional()}).parse(req.body);const m=await prisma.medicine.findUnique({where:{id:req.params.medicineId}});if(!m){res.status(404).json({error:'Medicine not found'});return};const updated=await prisma.$transaction(async tx=>{await tx.medicinePriceHistory.create({data:{medicineId:m.id,userId:req.user!.id,oldSellingPrice:m.sellingPrice,newSellingPrice:v.sellingPrice,oldPackSellingPrice:m.packSellingPrice,newPackSellingPrice:v.packSellingPrice??m.packSellingPrice,reason:v.reason}});return tx.medicine.update({where:{id:m.id},data:{sellingPrice:v.sellingPrice,...(v.packSellingPrice!==undefined?{packSellingPrice:v.packSellingPrice}:{})}})});res.json({id:updated.id,sellingPrice:Number(updated.sellingPrice),packSellingPrice:updated.packSellingPrice===null?null:Number(updated.packSellingPrice)})}))
+purchasesRouter.get('/',asyncHandler(async(req,res)=>{const status=typeof req.query.status==='string'?req.query.status:undefined;const supplierId=typeof req.query.supplierId==='string'?req.query.supplierId:undefined;const from=typeof req.query.from==='string'?new Date(req.query.from):undefined;const to=typeof req.query.to==='string'?new Date(req.query.to):undefined;const rows=await prisma.purchase.findMany({where:{...(status&&status!=='ALL'?{status:status as any}:{}),...(supplierId?{supplierId}:{}),...(from||to?{orderDate:{...(from?{gte:from}:{}),...(to?{lte:to}:{})}}:{})},orderBy:{orderDate:'desc'},include:includeOrder});res.json(rows.map(dto))}))
+purchasesRouter.get('/:id',asyncHandler(async(req,res)=>{const p=await prisma.purchase.findUnique({where:{id:req.params.id},include:{...includeOrder,receipts:{include:{items:{include:{batch:true,purchaseItem:true}}},orderBy:{createdAt:'desc'}},auditLogs:{include:{user:{select:{name:true}}},orderBy:{createdAt:'desc'}}}});if(!p){res.status(404).json({error:'Purchase not found'});return};res.json({...dto(p),receipts:p.receipts,payments:p.payments,auditLogs:p.auditLogs})}))
 
-// ລາຍການໃບສັ່ງຊື້
-purchasesRouter.get(
-  // This create GET endpoint
-  "/",
-  asyncHandler(async (_req, res) => {
-    const rows = await prisma.purchase.findMany({
-      orderBy: { createdAt: "desc" },
-      include: withRels,
-    });
-    res.json(rows.map(toDto));
-  }),
-);
-// ສ້າງໃບສັ່ງຊື້ໃໝ່ — ຍັງບໍ່ກະທົບສະຕັອກ (ລໍຖ້າ receive)
-purchasesRouter.post(
-  "/",
-  asyncHandler(async (req, res) => {
-    const parsed = createSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({
-        code: "INVALID_INPUT",
-        error: "Invalid data",
-        details: parsed.error.issues,
-      });
-      return;
-    }
-    const { supplierId, items } = parsed.data;
-    const branchId = req.user!.branchId ?? "main";
-
-    const lines = await prepareLines(items);
-    const subtotal = lines.reduce((s, l) => s + l.lineTotal, 0);
-
-    const purchaseNo = `PO-${new Date().getFullYear()}-${String((await prisma.purchase.count()) + 1).padStart(4, "0")}`;
-
-    const purchase = await prisma.purchase.create({
-      data: {
-        purchaseNo,
-        supplierId,
-        branchId,
-        createdById: req.user!.id,
-        subtotal,
-        total: subtotal, // ບໍ່ມີພາສີ/ຄ່າຂົນສົ່ງໃນ MVP ນີ້
-        items: {
-          create: lines.map((l) => ({
-            medicineId: l.medicineId,
-            quantity: l.quantity,
-            unitCost: l.unitCost,
-            lineTotal: l.lineTotal,
-            batchNo: l.batchNo,
-            expiryDate: new Date(l.expiryDate),
-          })),
-        },
-      },
-      include: withRels,
-    });
-
-    res.status(201).json(toDto(purchase));
-  }),
-);
-// ລາຍລະອຽດໃບສັ່ງຊື້ໜຶ່ງໃບ (ລວມລາຍການ + ຊື່ຢາ)
-purchasesRouter.get(
-  "/:id",
-  asyncHandler(async (req, res) => {
-    const p = await prisma.purchase.findUnique({
-      where: { id: req.params.id },
-      include: { supplier: true, items: { include: { medicine: true } } },
-    });
-    if (!p) {
-      res.status(404).json({ code: "NOT_FOUND", error: "Not found" });
-      return;
-    }
-    res.json({
-      ...toDto(p),
-      items: p.items.map((i) => ({
-        medicineId: i.medicineId,
-        medicine: i.medicine.name,
-        quantity: i.quantity,
-        unitCost: Number(i.unitCost),
-        lineTotal: Number(i.lineTotal),
-        batchNo: i.batchNo,
-        expiryDate: i.expiryDate.toISOString().slice(0, 10),
-      })),
-    });
-  }),
-);
-
-// ຮັບເຄື່ອງ — ສ້າງ batch ໃໝ່ໃຫ້ທຸກລາຍການ + ເພີ່ມຍອດຄ້າງຈ່າຍໃຫ້ຜູ້ສະໜອງ, ຄັ້ງດຽວເທົ່ານັ້ນ
-purchasesRouter.post(
-  "/:id/receive",
-  asyncHandler(async (req, res) => {
-    const existing = await prisma.purchase.findUnique({
-      where: { id: req.params.id },
-      include: { items: true },
-    });
-    if (!existing) {
-      res.status(404).json({ code: "NOT_FOUND", error: "Not found" });
-      return;
-    }
-    if (existing.status !== "PENDING") {
-      res.status(409).json({
-        code: "PURCHASE_NOT_PENDING",
-        status: existing.status,
-        error: `Purchase is already ${existing.status.toLowerCase()}`,
-      });
-      return;
-    }
-
-    const userId = req.user!.id;
-
-    const purchase = await prisma.$transaction(
-      async (tx) => {
-        for (const item of existing.items) {
-          const batch = await tx.batch.create({
-            data: {
-              medicineId: item.medicineId,
-              branchId: existing.branchId,
-              batchNo: item.batchNo,
-              quantity: item.quantity,
-              expiryDate: item.expiryDate,
-            },
-          });
-          await tx.stockMovement.create({
-            data: {
-              batchId: batch.id,
-              medicineId: item.medicineId,
-              branchId: existing.branchId,
-              type: "STOCK_IN",
-              quantity: item.quantity,
-              balanceAfter: item.quantity,
-              reason: `Purchase ${existing.purchaseNo}`,
-              userId,
-            },
-          });
-        }
-
-        await tx.supplier.update({
-          where: { id: existing.supplierId },
-          data: { balance: { increment: existing.total } },
-        });
-
-        return tx.purchase.update({
-          where: { id: existing.id },
-          data: { status: "RECEIVED", receivedAt: new Date() },
-          include: { supplier: true, items: true },
-        });
-      },
-      { timeout: 30_000 },
-    );
-    // ↑ default 5000ms ບໍ່ພໍ ຖ້າ database ຢູ່ໄກ — ສ້າງ batch/movement ຕໍ່ລາຍການໃຊ້ຫຼາຍ round trip
-
-    res.json(toDto(purchase));
-  }),
-);
-
-// ແກ້ໄຂ — ອະນຸຍາດສະເພາະ PENDING (ຍັງບໍ່ໄດ້ receive, ຍັງບໍ່ກະທົບສະຕັອກ/ຍອດຄ້າງຈ່າຍ)
-purchasesRouter.put(
-  "/:id",
-  asyncHandler(async (req, res) => {
-    const existing = await prisma.purchase.findUnique({
-      where: { id: req.params.id },
-    });
-    if (!existing) {
-      res.status(404).json({ code: "NOT_FOUND", error: "Not found" });
-      return;
-    }
-    if (existing.status !== "PENDING") {
-      res.status(409).json({
-        code: "PURCHASE_NOT_PENDING",
-        status: existing.status,
-        error: `Purchase is already ${existing.status.toLowerCase()}`,
-      });
-      return;
-    }
-    const parsed = createSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({
-        code: "INVALID_INPUT",
-        error: "Invalid data",
-        details: parsed.error.issues,
-      });
-      return;
-    }
-    const { supplierId, items } = parsed.data;
-    const lines = await prepareLines(items);
-    const subtotal = lines.reduce((s, l) => s + l.lineTotal, 0);
-
-    const purchase = await prisma.$transaction(async (tx) => {
-      // ລຶບລາຍການເກົ່າແລ້ວສ້າງໃໝ່ທັງໝົດ — ງ່າຍກວ່າ diff ເທື່ອລະລາຍການ ແລະ ບໍ່ມີຄວາມສ່ຽງເລື່ອງ stale item
-      await tx.purchaseItem.deleteMany({ where: { purchaseId: existing.id } });
-      return tx.purchase.update({
-        where: { id: existing.id },
-        data: {
-          supplierId,
-          subtotal,
-          total: subtotal,
-          items: {
-            create: lines.map((l) => ({
-              medicineId: l.medicineId,
-              quantity: l.quantity,
-              unitCost: l.unitCost,
-              lineTotal: l.lineTotal,
-              batchNo: l.batchNo,
-              expiryDate: new Date(l.expiryDate),
-            })),
-          },
-        },
-        include: withRels,
-      });
-    });
-
-    res.json(toDto(purchase));
-  }),
-);
-
-// ຍົກເລີກ — ອະນຸຍາດສະເພາະ PENDING; ບໍ່ລຶບແຖວ, ແຕ່ປ່ຽນສະຖານະເປັນ CANCELLED (ຄືກັນກັບ soft-delete ບ່ອນອື່ນ)
-purchasesRouter.delete(
-  '/:id',
-  asyncHandler(async (req, res) => {
-    const existing = await prisma.purchase.findUnique({ where: { id: req.params.id } })
-    if (!existing) {
-      res.status(404).json({ code: 'NOT_FOUND', error: 'Not found' })
-      return
-    }
-    if (existing.status !== 'PENDING') {
-      res.status(409).json({
-        code: 'PURCHASE_NOT_PENDING',
-        status: existing.status,
-        error: `Purchase is already ${existing.status.toLowerCase()}`,
-      })
-      return
-    }
-    await prisma.purchase.update({ where: { id: existing.id }, data: { status: 'CANCELLED' } })
-    res.json({ ok: true })
-  }),
-)
+purchasesRouter.post('/',asyncHandler(async(req,res)=>{
+ const parsed=orderSchema.safeParse(req.body);if(!parsed.success){res.status(400).json({error:'Invalid purchase data',details:parsed.error.issues});return}
+ const data=parsed.data; const userId=req.user!.id; const branchId=req.user!.branchId??'main'
+ try {const p=await prisma.$transaction(async tx=>{const lines=await makeLines(tx,data.items);const subtotal=round(lines.reduce((s,l)=>s+l.quantity*l.unitCost,0));const discounts=round(lines.reduce((s,l)=>s+l.quantity*l.unitCost*l.discountPercent/100,0)+data.discountTotal);const tax=round(lines.reduce((s,l)=>s+(l.quantity*l.unitCost*(1-l.discountPercent/100))*l.taxRate/100,0)+data.taxTotal);const total=Math.max(0,round(subtotal-discounts+tax));if(data.amountPaid>total)throw new Error('Payment cannot be greater than the order total');const count=await tx.purchase.count();const purchase=await tx.purchase.create({data:{purchaseNo:`PO-${new Date().getFullYear()}-${String(count+1).padStart(4,'0')}`,supplierId:data.supplierId,branchId,createdById:userId,status:data.confirm?'ORDERED':'DRAFT',orderDate:data.orderDate?new Date(data.orderDate):new Date(),expectedDelivery:data.expectedDelivery?new Date(data.expectedDelivery):null,supplierInvoiceNo:data.supplierInvoiceNo||null,notes:data.notes||null,subtotal,discountTotal:discounts,taxTotal:tax,total,amountPaid:data.amountPaid,paymentStatus:paymentStatus(data.amountPaid,total),items:{create:lines.map(l=>({medicineId:l.medicineId,quantity:l.quantity,freeQuantity:l.freeQuantity,purchaseUnit:l.purchaseUnit,conversionFactor:l.conversionFactor,unitCost:l.unitCost,discountPercent:l.discountPercent,taxRate:l.taxRate,lineTotal:l.lineTotal}))}},include:includeOrder});await audit(tx,purchase.id,userId,data.confirm?'APPROVE':'CREATE',undefined,{status:purchase.status,total});if(data.amountPaid>0)await tx.purchasePayment.create({data:{purchaseId:purchase.id,amount:data.amountPaid,method:data.paymentMethod,userId}});return purchase});res.status(201).json(dto(p))}catch(e){res.status(400).json({error:e instanceof Error?e.message:'Could not create purchase'})}
+}))
+purchasesRouter.put('/:id',asyncHandler(async(req,res)=>{const parsed=orderSchema.safeParse(req.body);if(!parsed.success){res.status(400).json({error:'Invalid purchase data',details:parsed.error.issues});return};const data=parsed.data;try{const p=await prisma.$transaction(async tx=>{const old=await tx.purchase.findUnique({where:{id:req.params.id},include:{items:true}});if(!old){throw new Error('Purchase not found')};if(old.status!=='DRAFT')throw new Error('Only draft orders can be edited');const lines=await makeLines(tx,data.items);const subtotal=round(lines.reduce((s,l)=>s+l.quantity*l.unitCost,0));const discounts=round(lines.reduce((s,l)=>s+l.quantity*l.unitCost*l.discountPercent/100,0)+data.discountTotal);const tax=round(lines.reduce((s,l)=>s+(l.quantity*l.unitCost*(1-l.discountPercent/100))*l.taxRate/100,0)+data.taxTotal);const total=Math.max(0,round(subtotal-discounts+tax));if(data.amountPaid>total)throw new Error('Payment cannot be greater than the order total');await tx.purchaseItem.deleteMany({where:{purchaseId:old.id}});const saved=await tx.purchase.update({where:{id:old.id},data:{supplierId:data.supplierId,orderDate:data.orderDate?new Date(data.orderDate):old.orderDate,expectedDelivery:data.expectedDelivery?new Date(data.expectedDelivery):null,supplierInvoiceNo:data.supplierInvoiceNo||null,notes:data.notes||null,status:data.confirm?'ORDERED':'DRAFT',subtotal,discountTotal:discounts,taxTotal:tax,total,amountPaid:data.amountPaid,paymentStatus:paymentStatus(data.amountPaid,total),items:{create:lines.map(l=>({medicineId:l.medicineId,quantity:l.quantity,freeQuantity:l.freeQuantity,purchaseUnit:l.purchaseUnit,conversionFactor:l.conversionFactor,unitCost:l.unitCost,discountPercent:l.discountPercent,taxRate:l.taxRate,lineTotal:l.lineTotal}))}},include:includeOrder});await tx.purchasePayment.deleteMany({where:{purchaseId:old.id}});if(data.amountPaid>0)await tx.purchasePayment.create({data:{purchaseId:old.id,amount:data.amountPaid,method:data.paymentMethod,userId:req.user!.id}});await audit(tx,old.id,req.user!.id,data.confirm?'APPROVE':'EDIT',{status:old.status,total:Number(old.total)},{status:saved.status,total});return saved});res.json(dto(p))}catch(e){res.status(400).json({error:e instanceof Error?e.message:'Could not update purchase'})}}))
+purchasesRouter.post('/:id/receive',asyncHandler(async(req,res)=>{const parsed=receiptSchema.safeParse(req.body);if(!parsed.success){res.status(400).json({error:'Receipt needs batch, valid expiry and quantities',details:parsed.error.issues});return};const today=new Date();today.setHours(0,0,0,0);if(parsed.data.items.some(i=>new Date(i.expiryDate)<today)){res.status(400).json({error:'Expiry date cannot be in the past'});return};try{const saved=await prisma.$transaction(async tx=>{const p=await tx.purchase.findUnique({where:{id:req.params.id},include:{items:true}});if(!p)throw new Error('Purchase not found');if(!['ORDERED','PARTIALLY_RECEIVED'].includes(p.status))throw new Error('Only ordered purchases can be received');const receipt=await tx.purchaseReceipt.create({data:{purchaseId:p.id,receivedById:req.user!.id,note:parsed.data.note}});let subtotal=0;for(const r of parsed.data.items){const item=p.items.find(x=>x.id===r.purchaseItemId);if(!item)throw new Error('Receipt item is not part of this order');if(!r.quantity&&!r.freeQuantity)continue;if(item.receivedQuantity+r.quantity>item.quantity||item.receivedFreeQuantity+r.freeQuantity>item.freeQuantity)throw new Error('Received quantity cannot exceed the ordered quantity');const baseQty=(r.quantity+r.freeQuantity)*item.conversionFactor;const net=round(r.quantity*r.unitCost*(1-Number(item.discountPercent)/100));const costPerBase=baseQty?round(net/baseQty*10000)/10000:0;const batch=await tx.batch.create({data:{medicineId:item.medicineId,branchId:p.branchId,batchNo:r.batchNo,quantity:baseQty,expiryDate:new Date(r.expiryDate),costPerBaseUnit:costPerBase}});await tx.stockMovement.create({data:{batchId:batch.id,medicineId:item.medicineId,branchId:p.branchId,type:'STOCK_IN',quantity:baseQty,balanceAfter:baseQty,reason:`Purchase ${p.purchaseNo}`,userId:req.user!.id}});const gross=round(r.quantity*r.unitCost);const lineTotal=round(net+net*Number(item.taxRate)/100);subtotal+=lineTotal;await tx.purchaseReceiptItem.create({data:{receiptId:receipt.id,purchaseItemId:item.id,batchId:batch.id,quantity:r.quantity,freeQuantity:r.freeQuantity,conversionFactor:item.conversionFactor,baseQuantity:baseQty,unitCost:r.unitCost,costPerBaseUnit:costPerBase,discountPercent:item.discountPercent,taxRate:item.taxRate,lineTotal,batchNo:r.batchNo,expiryDate:new Date(r.expiryDate)}});await tx.purchaseItem.update({where:{id:item.id},data:{receivedQuantity:{increment:r.quantity},receivedFreeQuantity:{increment:r.freeQuantity}}});void gross}
+ const still=await tx.purchaseItem.findMany({where:{purchaseId:p.id}});const complete=still.every(i=>i.receivedQuantity>=i.quantity&&i.receivedFreeQuantity>=i.freeQuantity);await tx.purchaseReceipt.update({where:{id:receipt.id},data:{total:subtotal}});const status=complete?'RECEIVED':'PARTIALLY_RECEIVED';const updated=await tx.purchase.update({where:{id:p.id},data:{status,receivedAt:complete?new Date():p.receivedAt,receivedTotal:{increment:subtotal}},include:includeOrder});const owedBefore=Math.max(0,Math.min(Number(p.total),Number(p.receivedTotal))-Number(p.amountPaid));const owedAfter=Math.max(0,Math.min(Number(updated.total),Number(updated.receivedTotal))-Number(updated.amountPaid));if(owedAfter!==owedBefore)await tx.supplier.update({where:{id:p.supplierId},data:{balance:{increment:owedAfter-owedBefore}}});await audit(tx,p.id,req.user!.id,'RECEIVE',{status:p.status},{status,received:subtotal});return updated});res.json(dto(saved))}catch(e){res.status(400).json({error:e instanceof Error?e.message:'Could not receive purchase'})}}))
+purchasesRouter.post('/:id/payments',asyncHandler(async(req,res)=>{const v=z.object({amount:z.coerce.number().positive(),method:z.enum(['CASH','CARD','QR','OTHER']),note:z.string().optional()}).parse(req.body);const p=await prisma.$transaction(async tx=>{const old=await tx.purchase.findUnique({where:{id:req.params.id}});if(!old)throw new Error('Purchase not found');if(Number(old.amountPaid)+v.amount>Number(old.total))throw new Error('Payment cannot exceed the purchase total');const paid=round(Number(old.amountPaid)+v.amount);await tx.purchasePayment.create({data:{purchaseId:old.id,amount:v.amount,method:v.method,note:v.note,userId:req.user!.id}});const updated=await tx.purchase.update({where:{id:old.id},data:{amountPaid:paid,paymentStatus:paymentStatus(paid,Number(old.total))},include:includeOrder});if(old.status==='RECEIVED'||old.status==='PARTIALLY_RECEIVED'){const due=Math.max(0,Number(old.receivedTotal)-Number(old.amountPaid));const decrement=Math.min(v.amount,due);if(decrement>0)await tx.supplier.update({where:{id:old.supplierId},data:{balance:{decrement}}})}await audit(tx,old.id,req.user!.id,'PAYMENT',{amountPaid:Number(old.amountPaid)},{amountPaid:paid});return updated});res.json(dto(p))}))
+purchasesRouter.post('/:id/receipts/:receiptId/reverse',asyncHandler(async(req,res)=>{if(req.user!.role!=='ADMIN'&&req.user!.role!=='SUPER_ADMIN'){res.status(403).json({error:'Only admins can reverse a receipt'});return};const note=z.object({reason:z.string().trim().min(1)}).safeParse(req.body);if(!note.success){res.status(400).json({error:'A reversal reason is required'});return};try{const p=await prisma.$transaction(async tx=>{const receipt=await tx.purchaseReceipt.findUnique({where:{id:req.params.receiptId},include:{items:{include:{batch:true}}}});if(!receipt||receipt.purchaseId!==req.params.id)throw new Error('Receipt not found');if(receipt.reversedAt)throw new Error('Receipt is already reversed');for(const it of receipt.items){if(it.batch.quantity!==it.baseQuantity)throw new Error(`Cannot reverse ${it.batchNo}: stock from this batch has already changed`);await tx.batch.update({where:{id:it.batchId},data:{quantity:0}});await tx.stockMovement.create({data:{batchId:it.batchId,medicineId:it.batch.medicineId,branchId:it.batch.branchId,type:'CORRECTION',quantity:-it.baseQuantity,balanceAfter:0,reason:`Reverse receipt: ${note.data.reason}`,userId:req.user!.id}});await tx.purchaseItem.update({where:{id:it.purchaseItemId},data:{receivedQuantity:{decrement:it.quantity},receivedFreeQuantity:{decrement:it.freeQuantity}}})}await tx.purchaseReceipt.update({where:{id:receipt.id},data:{reversedAt:new Date(),reversedById:req.user!.id,reversalReason:note.data.reason}});const allReceipts=await tx.purchaseReceipt.findMany({where:{purchaseId:req.params.id,reversedAt:null}});const received=round(allReceipts.reduce((s,r)=>s+Number(r.total),0));const order=await tx.purchase.findUniqueOrThrow({where:{id:req.params.id}});const items=await tx.purchaseItem.findMany({where:{purchaseId:order.id}});const complete=items.every(i=>i.receivedQuantity>=i.quantity&&i.receivedFreeQuantity>=i.freeQuantity);const any=items.some(i=>i.receivedQuantity>0||i.receivedFreeQuantity>0);const status:'RECEIVED'|'PARTIALLY_RECEIVED'|'ORDERED'=complete?'RECEIVED':any?'PARTIALLY_RECEIVED':'ORDERED';const updated=await tx.purchase.update({where:{id:order.id},data:{status,receivedTotal:received,receivedAt:complete?order.receivedAt:null},include:includeOrder});const oldOwed=Math.max(0,Math.min(Number(order.total),Number(order.receivedTotal))-Number(order.amountPaid));const newOwed=Math.max(0,Math.min(Number(updated.total),received)-Number(updated.amountPaid));if(oldOwed!==newOwed)await tx.supplier.update({where:{id:order.supplierId},data:{balance:{increment:newOwed-oldOwed}}});await audit(tx,order.id,req.user!.id,'REVERSE_RECEIPT',{receiptId:receipt.id,status:order.status},{status,reason:note.data.reason});return updated});res.json(dto(p))}catch(e){res.status(409).json({error:e instanceof Error?e.message:'Could not reverse receipt'})}}))
+purchasesRouter.delete('/:id',asyncHandler(async(req,res)=>{const old=await prisma.purchase.findUnique({where:{id:req.params.id}});if(!old){res.status(404).json({error:'Purchase not found'});return};if(!['DRAFT','ORDERED'].includes(old.status)){res.status(409).json({error:'Only draft or unreceived orders can be cancelled'});return};if(Number(old.amountPaid)>0){res.status(409).json({error:'Refund or reconcile the prepayment before cancelling this order'});return};const p=await prisma.$transaction(async tx=>{const out=await tx.purchase.update({where:{id:old.id},data:{status:'CANCELLED'},include:includeOrder});await audit(tx,old.id,req.user!.id,'CANCEL',{status:old.status},{status:'CANCELLED'});return out});res.json(dto(p))}))

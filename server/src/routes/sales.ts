@@ -141,6 +141,7 @@ salesRouter.post(
         unitsPerPack: m.unitsPerPack,
         stockQuantity:
           i.quantity * (i.saleUnit === "PACK" ? m.unitsPerPack : 1),
+        costOfGoods: 0,
         unitPrice,
         lineSubtotal,
         taxRate: Number(m.taxRate),
@@ -161,7 +162,7 @@ salesRouter.post(
     const sale = await prisma.$transaction(async (tx) => {
       // ຂາຍ = ຫັກສະຕັອກແບບ FEFO ຄືກັນກັບ Inventory — ຖ້າສະຕັອກບໍ່ພໍ ຈະ throw ແລະຍົກເລີກທັງໃບຂາຍ
       for (const l of lines) {
-        await deductFefo(tx, {
+        l.costOfGoods = await deductFefo(tx, {
           medicineId: l.medicineId,
           branchId,
           quantity: l.stockQuantity,
@@ -191,6 +192,7 @@ salesRouter.post(
               unitsPerPack: l.unitsPerPack,
               unitPrice: l.unitPrice,
               lineTotal: l.unitPrice * l.quantity,
+              costOfGoods: l.costOfGoods,
             })),
           },
         },

@@ -26,7 +26,6 @@ export function apiErrorMessage(err: any, t: TFunc): string {
     case 'PAYMENT_EXCEEDS_BALANCE':
       return t('errors.PAYMENT_EXCEEDS_BALANCE', { balance: formatMoney(data.balance) })
     case 'PURCHASE_NOT_PENDING':
-    case 'PRESCRIPTION_ALREADY_PROCESSED':
       return t(`errors.${code}`, { status: t(`errors.status.${data.status}`) })
     case 'INVALID_INPUT':
     case 'INVALID_IMAGE':

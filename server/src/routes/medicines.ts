@@ -31,7 +31,6 @@ const createSchema = z.object({
   sellingPrice: z.coerce.number().min(0).default(0),
   taxRate: z.coerce.number().min(0).default(0),
   minStock: z.coerce.number().int().min(0).default(0),
-  prescriptionRequired: z.boolean().optional().default(false),
 });
 const updateSchema = createSchema.partial();
 
@@ -73,7 +72,6 @@ const toDto = (m: any) => {
     sellingPrice: Number(m.sellingPrice),
     taxRate: Number(m.taxRate),
     minStock: m.minStock,
-    prescription: m.prescriptionRequired,
     stock,
     status,
     nextExpiry,
@@ -251,7 +249,6 @@ medicinesRouter.post(
         sellingPrice: d.sellingPrice,
         taxRate: d.taxRate,
         minStock: d.minStock,
-        prescriptionRequired: d.prescriptionRequired,
       },
       include: withRels,
     });

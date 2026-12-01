@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 
 import {
   Search,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import api from '@/api/client'
+import { useAuth } from '@/stores/auth'
 import { useCart, type SaleUnit } from '@/stores/cart'
 import { useToast } from '@/stores/toast'
 import { apiErrorMessage } from '@/lib/apiError'
@@ -48,6 +49,7 @@ interface CustomerOption {
 }
 
 const { t } = useI18n()
+const auth = useAuth()
 const cart = useCart()
 const toast = useToast()
 
@@ -147,6 +149,92 @@ function onScan() {
 
   toast.show(t('toasts.pos.notFound'), 'error')
 }
+const POS_SCANNER_CONFIG = {
+  interKeyTimeoutMs: 100,
+  minBarcodeLength: 8,
+  duplicateGuardMs: 100,
+} as const
+
+let scannerBuffer = ''
+let scannerTimer: number | undefined
+let scanInProgress = false
+let lastScannedCode = ''
+let lastScannedAt = 0
+
+function resetScannerBuffer() {
+  scannerBuffer = ''
+  if (scannerTimer !== undefined) {
+    window.clearTimeout(scannerTimer)
+    scannerTimer = undefined
+  }
+}
+
+function resetScannerSession() {
+  resetScannerBuffer()
+  lastScannedCode = ''
+  lastScannedAt = 0
+}
+
+function isTextEntry(target: EventTarget | null) {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  )
+}
+
+function processScannerCode(code: string) {
+  if (!code || scanInProgress) return
+
+  const now = Date.now()
+  if (
+    code === lastScannedCode &&
+    now - lastScannedAt < POS_SCANNER_CONFIG.duplicateGuardMs
+  ) {
+    return
+  }
+
+  scanInProgress = true
+  lastScannedCode = code
+  lastScannedAt = now
+  search.value = code
+
+  try {
+    onScan()
+  } finally {
+    scanInProgress = false
+  }
+}
+
+function handlePosScannerKeydown(event: KeyboardEvent) {
+  if (isTextEntry(event.target)) {
+    resetScannerBuffer()
+    return
+  }
+  if (event.repeat) return
+
+  if (event.key === 'Enter') {
+    const code = scannerBuffer.trim()
+    resetScannerBuffer()
+    if (code.length < POS_SCANNER_CONFIG.minBarcodeLength || scanInProgress) return
+
+    event.preventDefault()
+    event.stopPropagation()
+    processScannerCode(code)
+    return
+  }
+
+  if (event.key.length !== 1 || event.ctrlKey || event.altKey || event.metaKey) return
+
+  scannerBuffer += event.key
+  if (scannerTimer !== undefined) window.clearTimeout(scannerTimer)
+  scannerTimer = window.setTimeout(resetScannerBuffer, POS_SCANNER_CONFIG.interKeyTimeoutMs)
+}
+
+watch(() => auth.user?.id, resetScannerSession)
+
+function processSearchEnter() {
+  processScannerCode(search.value.trim())
+}
 
 function addToCart(med: Medicine, saleUnit: SaleUnit = 'UNIT') {
   if (med.stock === 0) {
@@ -163,7 +251,15 @@ async function focusSearch() {
 }
 
 // ຕົວກະພິບຕ້ອງຢູ່ໃນຊ່ອງຄົ້ນຫາສະເໝີ ເພື່ອໃຫ້ສະແກນໄດ້ທັນທີ
-onMounted(focusSearch)
+onMounted(() => {
+  focusSearch()
+  window.addEventListener('keydown', handlePosScannerKeydown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', handlePosScannerKeydown)
+  resetScannerSession()
+})
 
 const change = computed(() => Number(cashAmount.value) - cart.total)
 
@@ -219,7 +315,7 @@ const money = formatMoney
               type="text"
               :placeholder="t('pages.pos.searchPlaceholder')"
               class="w-full pl-9 pr-4 py-2 text-sm bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-slate-700 rounded-lg dark:[color-scheme:dark] focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400"
-              @keyup.enter="onScan"
+              @keyup.enter="processSearchEnter"
             />
           </div>
           <button

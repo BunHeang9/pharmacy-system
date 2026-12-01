@@ -17,19 +17,13 @@ model Branch {
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-
   users     User[]
   batches   Batch[]
-    setting   Setting?
-      expenses  Expense[]
-
-
+  setting   Setting?
+  expenses  Expense[]
   movements StockMovement[]
   sales     Sale[]
   purchases Purchase[]
-  prescriptions Prescription[]
-
-
 }
 // ຄ່າຕັ້ງຂອງແຕ່ລະສາຂາ — ແຖວດຽວຕໍ່ສາຂາ (1-to-1 ກັບ Branch)
 model Setting {
@@ -101,13 +95,12 @@ model User {
   movements StockMovement[]
   sales     Sale[]
   purchases Purchase[]
-    prescriptions Prescription[]
   supplierPayments SupplierPayment[]
-    expenses         Expense[]
-
-
-
-
+  expenses         Expense[]
+  purchaseReceipts  PurchaseReceipt[]
+  purchasePayments PurchasePayment[]
+  purchaseAuditLogs PurchaseAuditLog[]
+  medicinePriceHistory MedicinePriceHistory[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -139,7 +132,6 @@ model Supplier {
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-
   medicines Medicine[]
   purchases Purchase[]
   payments  SupplierPayment[]
@@ -167,7 +159,6 @@ model Medicine {
   sellingPrice         Decimal @default(0) @db.Decimal(12, 2)
   taxRate              Decimal @default(0) @db.Decimal(5, 2)
   minStock             Int     @default(0)
-  prescriptionRequired Boolean @default(false)
   isActive             Boolean @default(true)
 
   categoryId String
@@ -179,7 +170,8 @@ model Medicine {
   movements  StockMovement[]
   saleItems  SaleItem[]
   purchaseItems PurchaseItem[]
-    prescriptionItems PrescriptionItem[]
+  packLevels    MedicinePackLevel[]
+  priceHistory  MedicinePriceHistory[]
 
 
 
@@ -197,10 +189,12 @@ model Batch {
   batchNo    String
   quantity   Int      // ຍອດຄົງເຫຼືອປັດຈຸບັນ (ຫຼັງຫັກຂາຍ/ປັບ) — ບໍ່ແມ່ນຈຳນວນຮັບເຂົ້າຄັ້ງທຳອິດ
   expiryDate DateTime
+  costPerBaseUnit Decimal @default(0) @db.Decimal(12, 4)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
   movements StockMovement[]
+  receiptItems PurchaseReceiptItem[]
 
   @@index([medicineId])
   @@index([branchId])
@@ -282,14 +276,22 @@ model SaleItem {
     saleUnit     SaleUnit @default(UNIT)
   unitsPerPack Int      @default(1)
   lineTotal  Decimal  @db.Decimal(12, 2)
+  costOfGoods Decimal @default(0) @db.Decimal(12, 2)
 
   @@index([saleId])
   @@index([medicineId])
 }
 enum PurchaseStatus {
-  PENDING
+  DRAFT
+  ORDERED
+  PARTIALLY_RECEIVED
   RECEIVED
   CANCELLED
+}
+enum PurchasePaymentStatus {
+  UNPAID
+  PARTIAL
+  PAID
 }
 enum SaleUnit {
   UNIT
@@ -305,19 +307,31 @@ model Purchase {
   branch      Branch         @relation(fields: [branchId], references: [id])
   createdById String
   createdBy   User           @relation(fields: [createdById], references: [id])
-  status      PurchaseStatus @default(PENDING)
+  status      PurchaseStatus @default(DRAFT)
+  orderDate   DateTime       @default(now())
+  expectedDelivery DateTime?
+  supplierInvoiceNo String?
+  notes       String?
   subtotal    Decimal        @db.Decimal(12, 2)
+  discountTotal Decimal     @default(0) @db.Decimal(12, 2)
+  taxTotal    Decimal        @default(0) @db.Decimal(12, 2)
   total       Decimal        @db.Decimal(12, 2)
+  receivedTotal Decimal      @default(0) @db.Decimal(12, 2)
+  amountPaid  Decimal        @default(0) @db.Decimal(12, 2)
+  paymentStatus PurchasePaymentStatus @default(UNPAID)
   receivedAt  DateTime?
   createdAt   DateTime       @default(now())
 
   items PurchaseItem[]
+  receipts PurchaseReceipt[]
+  payments PurchasePayment[]
+  auditLogs PurchaseAuditLog[]
 
   @@index([supplierId])
   @@index([branchId])
 }
 
-// ລາຍການໃນໃບສັ່ງຊື້ — batchNo/expiryDate ຢູ່ນີ້ ເພາະຕອນ receive ຈະໃຊ້ສ້າງ batch ໃໝ່
+// Purchase order lines keep receipt-specific batch and expiry on the receipt records.
 model PurchaseItem {
   id         String   @id @default(cuid())
   purchaseId String
@@ -325,56 +339,126 @@ model PurchaseItem {
   medicineId String
   medicine   Medicine @relation(fields: [medicineId], references: [id])
   quantity   Int
+  freeQuantity Int @default(0)
+  receivedQuantity Int @default(0)
+  receivedFreeQuantity Int @default(0)
+  purchaseUnit String @default("unit")
+  conversionFactor Int @default(1)
   unitCost   Decimal  @db.Decimal(12, 2)
-  unitsPerPack Int @default(1)
+  discountPercent Decimal @default(0) @db.Decimal(5, 2)
+  taxRate Decimal @default(0) @db.Decimal(5, 2)
   lineTotal  Decimal  @db.Decimal(12, 2)
-  batchNo    String
-  expiryDate DateTime
+  batchNo    String?
+  expiryDate DateTime?
 
   @@index([purchaseId])
   @@index([medicineId])
-}
-enum PrescriptionStatus {
-  PENDING
-  PROCESSING
-  COMPLETED
-  CANCELLED
+  receipts PurchaseReceiptItem[]
 }
 
-// ໃບສັ່ງຢາ — ຍັງບໍ່ກະທົບສະຕັອກຈົນກວ່າຈະ "complete" (ຈ່າຍຢາ)
-model Prescription {
-  id           String             @id @default(cuid())
-  rxNo         String             @unique
-  patientName  String
-  doctorName   String
-  branchId     String
-  branch       Branch             @relation(fields: [branchId], references: [id])
-  pharmacistId String?
-  pharmacist   User?              @relation(fields: [pharmacistId], references: [id])
-  status       PrescriptionStatus @default(PENDING)
-  notes        String?
-  createdAt    DateTime           @default(now())
-  completedAt  DateTime?
+model MedicinePackLevel {
+  id String @id @default(cuid())
+  medicineId String
+  medicine Medicine @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+  name String
+  conversionFactor Int
+  isActive Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  items PrescriptionItem[]
-
-  @@index([branchId])
-  @@index([pharmacistId])
-}
-
-// ລາຍການຢາໃນໃບສັ່ງຢາ
-model PrescriptionItem {
-  id                 String       @id @default(cuid())
-  prescriptionId     String
-  prescription       Prescription @relation(fields: [prescriptionId], references: [id])
-  medicineId         String
-  medicine           Medicine     @relation(fields: [medicineId], references: [id])
-  quantity           Int
-  dosageInstructions String?
-
-  @@index([prescriptionId])
+  @@unique([medicineId, name])
   @@index([medicineId])
 }
+
+model PurchaseReceipt {
+  id String @id @default(cuid())
+  purchaseId String
+  purchase Purchase @relation(fields: [purchaseId], references: [id])
+  receivedById String
+  receivedBy User @relation(fields: [receivedById], references: [id])
+  note String?
+  subtotal Decimal @default(0) @db.Decimal(12, 2)
+  discountTotal Decimal @default(0) @db.Decimal(12, 2)
+  taxTotal Decimal @default(0) @db.Decimal(12, 2)
+  total Decimal @default(0) @db.Decimal(12, 2)
+  reversedAt DateTime?
+  reversedById String?
+  reversalReason String?
+  createdAt DateTime @default(now())
+  items PurchaseReceiptItem[]
+
+  @@index([purchaseId])
+}
+
+model PurchaseReceiptItem {
+  id String @id @default(cuid())
+  receiptId String
+  receipt PurchaseReceipt @relation(fields: [receiptId], references: [id])
+  purchaseItemId String
+  purchaseItem PurchaseItem @relation(fields: [purchaseItemId], references: [id])
+  batchId String
+  batch Batch @relation(fields: [batchId], references: [id])
+  quantity Int
+  freeQuantity Int @default(0)
+  conversionFactor Int
+  baseQuantity Int
+  unitCost Decimal @db.Decimal(12, 2)
+  costPerBaseUnit Decimal @db.Decimal(12, 4)
+  discountPercent Decimal @default(0) @db.Decimal(5, 2)
+  taxRate Decimal @default(0) @db.Decimal(5, 2)
+  lineTotal Decimal @db.Decimal(12, 2)
+  batchNo String
+  expiryDate DateTime
+
+  @@index([receiptId])
+  @@index([purchaseItemId])
+  @@index([batchId])
+}
+
+model PurchasePayment {
+  id String @id @default(cuid())
+  purchaseId String
+  purchase Purchase @relation(fields: [purchaseId], references: [id])
+  amount Decimal @db.Decimal(12, 2)
+  method PaymentMethod
+  note String?
+  userId String
+  user User @relation(fields: [userId], references: [id])
+  createdAt DateTime @default(now())
+
+  @@index([purchaseId])
+}
+
+model PurchaseAuditLog {
+  id String @id @default(cuid())
+  purchaseId String
+  purchase Purchase @relation(fields: [purchaseId], references: [id])
+  userId String
+  user User @relation(fields: [userId], references: [id])
+  action String
+  before Json?
+  after Json?
+  createdAt DateTime @default(now())
+
+  @@index([purchaseId, createdAt])
+}
+
+model MedicinePriceHistory {
+  id String @id @default(cuid())
+  medicineId String
+  medicine Medicine @relation(fields: [medicineId], references: [id])
+  userId String
+  user User @relation(fields: [userId], references: [id])
+  oldSellingPrice Decimal @db.Decimal(12, 2)
+  newSellingPrice Decimal @db.Decimal(12, 2)
+  oldPackSellingPrice Decimal? @db.Decimal(12, 2)
+  newPackSellingPrice Decimal? @db.Decimal(12, 2)
+  reason String?
+  createdAt DateTime @default(now())
+
+  @@index([medicineId, createdAt])
+}
+
 // ລູກຄ້າ — POS ມີການເລືອກລູກຄ້າແລ້ວ, ປະຫວັດການຊື້ດຶງມາຈາກ sales ຈິງ
 model Customer {
   id          String    @id @default(cuid())

@@ -47,7 +47,6 @@ interface Medicine {
   sellingPrice: number
   taxRate: number
   minStock: number
-  prescription: boolean
   imageUrl: string | null
   barcodeImageUrl: string | null
 }
@@ -154,7 +153,6 @@ const blankForm = {
   form: 'Tablet', strength: '', unit: 'tablet', manufacturer: '',
   barcode: '', sku: '',
   purchasePrice: '', sellingPrice: '', taxRate: '', minStock: '',
-  prescription: false,
   packUnit: '',
   unitsPerPack: '1',
   packPurchasePrice: '',
@@ -253,7 +251,6 @@ function openEdit(m: Medicine) {
     sellingPrice: String(m.sellingPrice),
     taxRate: String(m.taxRate),
     minStock: String(m.minStock),
-    prescription: m.prescription,
 
   })
   showAdd.value = true
@@ -288,7 +285,6 @@ async function saveMedicine() {
     sellingPrice: Number(newMed.sellingPrice),
     taxRate: Number(newMed.taxRate || 0),
     minStock: Number(newMed.minStock || 0),
-    prescriptionRequired: newMed.prescription,
   }
 
   const wasEditing = Boolean(editing.value)
@@ -377,7 +373,6 @@ const money = formatMoney
               </div>
               <div>
                 <div class="font-medium text-slate-800 dark:text-slate-100 text-sm">{{ m.name }}</div>
-                <span v-if="m.prescription" class="text-xs text-purple-500 font-medium">Rx</span>
               </div>
             </div>
           </TableCell>
@@ -487,10 +482,6 @@ const money = formatMoney
           </FormGrid>
         </div>
 
-        <div class="flex items-center gap-2">
-          <input id="rx" v-model="newMed.prescription" type="checkbox" class="rounded" />
-          <label for="rx" class="text-sm text-slate-700 dark:text-slate-300">{{ t('pages.medicines.prescriptionRequired') }}</label>
-        </div>
 
         <!-- TODO: ຈຳນວນສະຕັອກ, batch, ວັນໝົດອາຍຸ ຈະເພີ່ມຕອນເຮັດ Batch/FEFO model (ຮອບຕໍ່ໄປ) -->
 
@@ -512,7 +503,6 @@ const money = formatMoney
           <div class="flex-1">
             <div class="flex items-center gap-2">
               <h2 class="text-lg font-bold text-slate-800 dark:text-slate-100 font-display">{{ viewMed.name }}</h2>
-              <Badge v-if="viewMed.prescription" variant="info">Rx</Badge>
             </div>
             <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">{{ viewMed.generic }} · {{ viewMed.brand }}</p>
             <p class="text-xs text-slate-400 mt-1">{{ viewMed.form }} · {{ viewMed.strength }} · {{ viewMed.category }}</p>

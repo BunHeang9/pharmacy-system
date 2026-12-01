@@ -62,14 +62,14 @@ const { t } = useI18n()
 const toast = useToast()
 const auth = useAuth()
 
-// Pharmacy Clerk ເຫັນບໍ່ໄດ້ /reports ແລະ /prescriptions (backend ກັນໄວ້ແລ້ວ) — dashboard ຈຶ່ງບໍ່ເອີ້ນ 2 endpoint ນີ້ໃຫ້ລາວ
+// Pharmacy Clerk ເຫັນບໍ່ໄດ້ /reports  (backend ກັນໄວ້ແລ້ວ) — dashboard ຈຶ່ງບໍ່ເອີ້ນ 2 endpoint ນີ້ໃຫ້ລາວ
 const isClerk = computed(() => auth.user?.role === 'PHARMACY_CLERK')
 
 const medicines = ref<Medicine[]>([])
 const batches = ref<BatchRow[]>([])
 const summary = ref<Summary | null>(null)
 const totalCustomers = ref(0)
-const pendingPrescriptions = ref(0)
+
 
 async function loadAll() {
   try {
@@ -83,12 +83,10 @@ async function loadAll() {
     totalCustomers.value = custRes.data.length
 
     if (!isClerk.value) {
-      const [summaryRes, rxRes] = await Promise.all([
+      const [summaryRes, ] = await Promise.all([
         api.get<Summary>('/reports/summary', { params: { period: 'week' } }),
-        api.get<{ status: string }[]>('/prescriptions'),
       ])
       summary.value = summaryRes.data
-      pendingPrescriptions.value = rxRes.data.filter((p) => p.status === 'PENDING').length
     }
   } catch {
     toast.show(t('toasts.dashboard.loadFailed'), 'error')
@@ -227,7 +225,7 @@ const lineOptions = {
       </StatCard>
     </div>
 
-    <!-- ຂໍ້ມູນລາຍໄດ້/ກຳໄລ — Pharmacy Clerk ເຫັນບໍ່ໄດ້ (backend ກັນ /reports ແລະ /prescriptions ໄວ້ແລ້ວ) -->
+    <!-- ຂໍ້ມູນລາຍໄດ້/ກຳໄລ — Pharmacy Clerk ເຫັນບໍ່ໄດ້ (backend ກັນ /reports ໄວ້ແລ້ວ) -->
     <div v-if="!isClerk" class="grid grid-cols-2 lg:grid-cols-4 gap-4">
       <StatCard :title="t('pages.dashboard.todayPurchases')" :value="money(todayPurchases)" color="teal">
         <template #icon><ShoppingCart class="w-5 h-5" /></template>
@@ -237,9 +235,6 @@ const lineOptions = {
       </StatCard>
       <StatCard :title="t('pages.dashboard.totalCustomers')" :value="totalCustomers" color="blue">
         <template #icon><Users class="w-5 h-5" /></template>
-      </StatCard>
-      <StatCard :title="t('pages.dashboard.pendingPrescriptions')" :value="pendingPrescriptions" color="amber">
-        <template #icon><FileText class="w-5 h-5" /></template>
       </StatCard>
     </div>
 

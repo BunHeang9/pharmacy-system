@@ -12,7 +12,7 @@ import { medicinesRouter } from "./routes/medicines";
 import { stockRouter } from "./routes/stock";
 import { salesRouter } from "./routes/sales";
 import { purchasesRouter } from "./routes/purchases";
-import { prescriptionsRouter } from "./routes/prescriptions";
+
 import { customersRouter } from "./routes/customers";
 import { usersRouter } from "./routes/users";
 import { reportsRouter } from "./routes/reports";
@@ -43,7 +43,6 @@ app.use("/api/suppliers", suppliersRouter);
 app.use("/api/medicines", medicinesRouter);
 app.use("/api/sales", salesRouter);
 app.use("/api/purchases", purchasesRouter);
-app.use("/api/prescriptions", prescriptionsRouter);
 app.use("/api/customers", customersRouter);
 app.use("/api/users", usersRouter);
 app.use("/api/reports", reportsRouter);

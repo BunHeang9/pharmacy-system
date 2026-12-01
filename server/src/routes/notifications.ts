@@ -29,55 +29,67 @@ async function ensureNotifications() {
   const medicines = await prisma.medicine.findMany({
     where: { isActive: true },
     include: { batches: { where: { quantity: { gt: 0 } } } },
-  })
+  });
   await Promise.all(
     medicines.map((m) => {
-      const stock = m.batches.reduce((s, b) => s + b.quantity, 0)
-      const key = `stock:${m.id}`
+      const stock = m.batches.reduce((s, b) => s + b.quantity, 0);
+      const key = `stock:${m.id}`;
       if (stock === 0) {
-        return upsertNotification(key, 'DANGER', `${m.name} is out of stock`, `${m.name} has no remaining stock across all batches.`)
+        return upsertNotification(
+          key,
+          "DANGER",
+          `${m.name} is out of stock`,
+          `${m.name} has no remaining stock across all batches.`,
+        );
       }
       if (stock < m.minStock) {
-        return upsertNotification(key, 'WARNING', `${m.name} is low on stock`, `Only ${stock} left, below the minimum of ${m.minStock}.`)
+        return upsertNotification(
+          key,
+          "WARNING",
+          `${m.name} is low on stock`,
+          `Only ${stock} left, below the minimum of ${m.minStock}.`,
+        );
       }
-      return clearNotification(key)
+      return clearNotification(key);
     }),
-  )
+  );
 
   const batches = await prisma.batch.findMany({
     where: { quantity: { gt: 0 } },
     include: { medicine: true },
-  })
+  });
   await Promise.all(
     batches.map((b) => {
-      const days = daysUntil(b.expiryDate)
-      const status = expiryStatus(days)
-      const key = `expiry:${b.id}`
-      if (status === 'Expired') {
-        return upsertNotification(key, 'DANGER', `${b.medicine.name} batch expired`, `Batch ${b.batchNo} (${b.quantity} units) expired ${Math.abs(days)} day(s) ago.`)
+      const days = daysUntil(b.expiryDate);
+      const status = expiryStatus(days);
+      const key = `expiry:${b.id}`;
+      if (status === "Expired") {
+        return upsertNotification(
+          key,
+          "DANGER",
+          `${b.medicine.name} batch expired`,
+          `Batch ${b.batchNo} (${b.quantity} units) expired ${Math.abs(days)} day(s) ago.`,
+        );
       }
-      if (status === 'Critical') {
-        return upsertNotification(key, 'DANGER', `${b.medicine.name} expiring soon`, `Batch ${b.batchNo} (${b.quantity} units) expires in ${days} day(s).`)
+      if (status === "Critical") {
+        return upsertNotification(
+          key,
+          "DANGER",
+          `${b.medicine.name} expiring soon`,
+          `Batch ${b.batchNo} (${b.quantity} units) expires in ${days} day(s).`,
+        );
       }
-      if (status === 'Expiring Soon') {
-        return upsertNotification(key, 'WARNING', `${b.medicine.name} expiring soon`, `Batch ${b.batchNo} (${b.quantity} units) expires in ${days} day(s).`)
+      if (status === "Expiring Soon") {
+        return upsertNotification(
+          key,
+          "WARNING",
+          `${b.medicine.name} expiring soon`,
+          `Batch ${b.batchNo} (${b.quantity} units) expires in ${days} day(s).`,
+        );
       }
-      return clearNotification(key)
+      return clearNotification(key);
     }),
-  )
-
-  const prescriptions = await prisma.prescription.findMany({
-    select: { id: true, status: true, patientName: true, doctorName: true, rxNo: true },
-  })
-  await Promise.all(
-    prescriptions.map((p) => {
-      const key = `rx:${p.id}`
-      if (p.status === 'PENDING') {
-        return upsertNotification(key, 'INFO', `New prescription ${p.rxNo}`, `${p.patientName} — prescribed by Dr. ${p.doctorName}, awaiting dispensing.`)
-      }
-      return clearNotification(key)
-    }),
-  )
+  );
 }
 
 const toDto = (n: { id: string; type: NotificationType; title: string; message: string; read: boolean; createdAt: Date }) => ({

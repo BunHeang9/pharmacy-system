@@ -19,7 +19,7 @@ const { t, te } = useI18n()
 
 const sidebarOpen = ref(true)
 const search = ref('')
-
+const managementOpen = ref(true)
 onMounted(() => {
   notifications.load()
   settings.load()
@@ -49,30 +49,36 @@ const initials = computed(() =>
 const NAV_GROUPS = [
   {
     label: 'nav.groups.main',
+    collapsible: false,
     items: [
       { to: '/dashboard', label: 'nav.dashboard', icon: '⊞' },
       { to: '/pos', label: 'nav.pos', icon: '⊡' },
     ],
   },
+
   {
-    label: 'nav.groups.catalogue',
+    label: 'nav.groups.management',
+    collapsible: true,
     items: [
       { to: '/medicines', label: 'nav.medicines', icon: '💊' },
       { to: '/categories', label: 'nav.categories', icon: '🗂' },
       { to: '/suppliers', label: 'nav.suppliers', icon: '🏢' },
+      { to: '/sales', label: 'nav.sales', icon: '📄' },
+      { to: '/customers', label: 'nav.customers', icon: '👥' },
     ],
   },
   {
     label: 'nav.groups.transactions',
+    collapsible: false,
     items: [
       { to: '/purchases', label: 'nav.purchases', icon: '🛒' },
-      { to: '/sales', label: 'nav.sales', icon: '📄' },
-      { to: '/customers', label: 'nav.customers', icon: '👥' },
-      { to: '/prescriptions', label: 'nav.prescriptions', icon: '📋' },
+      
+     
     ],
   },
   {
     label: 'nav.groups.stock',
+    collapsible: false,
     items: [
       { to: '/inventory', label: 'nav.inventory', icon: '📦' },
       { to: '/expiry', label: 'nav.expiry', icon: '⏰' },
@@ -80,18 +86,18 @@ const NAV_GROUPS = [
   },
   {
     label: 'nav.groups.management',
+    collapsible: false,
     items: [
       { to: '/reports', label: 'nav.reports', icon: '📊' },
       { to: '/expenses', label: 'nav.expenses', icon: '💵' },
       { to: '/users', label: 'nav.users', icon: '🔐' },
       { to: '/settings', label: 'nav.settings', icon: '⚙️' },
       { to: '/audit-log', label: 'nav.auditLog', icon: '📜' },
-
     ],
   },
 ]
 // ໜ້າທີ່ Pharmacy Clerk ເຂົ້າບໍ່ໄດ້ — ເຊື່ອງອອກຈາກ sidebar (backend ກັນໄວ້ແລ້ວ, ນີ້ແມ່ນແຕ່ UX)
-const CLERK_HIDDEN_PATHS = ['/categories', '/suppliers', '/purchases', '/prescriptions', '/reports', '/expenses', '/users', '/settings']
+const CLERK_HIDDEN_PATHS = ['/categories', '/suppliers', '/purchases',  '/reports', '/expenses', '/users', '/settings']
 
 const visibleNavGroups = computed(() => {
   const isClerk = auth.user?.role === 'PHARMACY_CLERK'
@@ -144,14 +150,22 @@ const userMenu = computed(() => [
 
       <nav class="flex-1 overflow-y-auto p-3 space-y-4">
         <div v-for="group in visibleNavGroups" :key="group.label">
-
+          <button v-if="sidebarOpen && group.collapsible"
+          type="button"
+          class="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-all text-left text-slate-300 hover:bg-white/10 hover:text-white"
+          :aria-expanded="managementOpen"
+          @click="managementOpen = !managementOpen">
+            <span class="text-base leading-none w-5 text-center flex-shrink-0">⚙️</span>
+            <span>{{ t(group.label) }}</span>
+            <span>{{ managementOpen ? '▲' : '▼' }}</span>
+          </button>
           <div
-            v-if="sidebarOpen"
+            v-else-if="sidebarOpen"
             class="text-xs font-semibold text-slate-500 uppercase tracking-wider px-3 mb-1.5"
           >
             {{ t(group.label) }}
           </div>
-          <div class="space-y-0.5">
+          <div class="space-y-0.5" v-show="!group.collapsible || managementOpen">
             <RouterLink
               v-for="item in group.items"
               :key="item.to"

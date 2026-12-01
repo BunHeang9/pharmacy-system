@@ -65,12 +65,6 @@ const router = createRouter({
           meta: { title: "Customers" },
         },
         {
-          path: "prescriptions",
-          name: "prescriptions",
-          component: () => import("@/pages/PrescriptionsView.vue"),
-          meta: { title: "Prescriptions" },
-        },
-        {
           path: "inventory",
           name: "inventory",
           component: () => import("@/pages/InventoryView.vue"),
@@ -124,7 +118,15 @@ const router = createRouter({
 });
 
 // ໜ້າທີ່ Pharmacy Clerk ເຂົ້າບໍ່ໄດ້ — ຄືກັນກັບ CLERK_HIDDEN_PATHS ໃນ AppLayout.vue (backend ກັນໄວ້ແລ້ວ, ນີ້ແມ່ນເສີມ UX)
-const CLERK_BLOCKED_ROUTES = ['categories', 'suppliers', 'purchases', 'prescriptions', 'reports', 'expenses', 'users', 'settings']
+const CLERK_BLOCKED_ROUTES = [
+  "categories",
+  "suppliers",
+  "purchases",
+  "reports",
+  "expenses",
+  "users",
+  "settings",
+];
 
 // ກູ້ session ຈາກ cookie ຄັ້ງດຽວ ກ່ອນ navigation ທຳອິດ
 let sessionRestored = false

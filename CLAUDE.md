@@ -29,7 +29,7 @@ Backend (from `d:\Pharmacy\server` — **a separate project**, own
 - `npm run prisma:migrate` — create/apply a migration after editing
   `prisma/schema.prisma`
 - `npm run prisma:seed` — re-run `prisma/seed.ts` (idempotent, upserts)
-- `npm run prisma:studio` — visual DB browser at http://localhost:5555
+- `npm run prisma:studio` — visual DB browser at http://localhost:5555 
 
 Both must be running at once for the app to work end to end.
 
@@ -39,7 +39,7 @@ Both must be running at once for the app to work end to end.
   TableRow, TableCell, Badge, StatusBadge, TextInput, SelectInput,
   SearchInput, PageHeader, SectionCard, TabsBar, FormGrid, EmptyState,
   DropdownMenu, StatCard).
-- Badges: use `<StatusBadge kind="stock|expiry|payment|prescription|role" />`
+- Badges: use `<StatusBadge kind="stock|expiry|payment|role" />`
 - Currency is Lao Kip (₭), not USD — all money in the DB and in seed
   data is Kip-scale (no decimal subunit in practice). Never display a
   raw number or hand-roll a `$`/`.toFixed(2)` — use `src/utils/money.ts`:
@@ -58,16 +58,14 @@ Both must be running at once for the app to work end to end.
   — server computes totals, deducts stock FEFO; POS has a customer
   picker, optional — `Sale.customerId` links to a real `Customer` when
   one is chosen), Purchases (create PENDING → receive creates batches +
-  increases supplier balance), Prescriptions (create PENDING →
-  Processing → Complete dispenses stock FEFO via the same helper as
-  Sales, or Cancel with no stock effect), Customers (CRUD; `purchases`/
+  increases supplier balance), Customers (CRUD; `purchases`/
   `lastPurchase` on the list, and the profile modal's purchase history,
   are computed from real linked `Sale` rows), Users & Staff (CRUD +
   bcrypt password hashing + self-lockout guard on deactivate),
   Dashboard, Sales (invoice list/detail), Expiry Tracking, Reports (all
   four read from `GET /api/batches`, `GET /api/sales[/:id]`, and
   `GET /api/reports/summary`), and Notifications (`GET /api/notifications`
-  — generated server-side from live stock/expiry/prescription state, not
+  — generated server-side from live stock/expiry state, not
   a stored event log; see **Backend structure**). No page reads from
   `sampleData.ts` for its primary data anymore. Where a server call
   belongs on a page, leave `// TODO: api.get(...)` instead of inventing
@@ -140,7 +138,7 @@ that way for anything new.
 - **Server errors**: every error response the API sends has a stable
   `code` field (e.g. `INVALID_INPUT`, `DUPLICATE_VALUE`, `NOT_FOUND`,
   `INSUFFICIENT_STOCK`, `CATEGORY_HAS_MEDICINES`, `SUPPLIER_HAS_BALANCE`,
-  `PURCHASE_NOT_PENDING`, `PRESCRIPTION_ALREADY_PROCESSED`,
+  `PURCHASE_NOT_PENDING`,
   `CORRECTION_REQUIRES_BATCH`, `CANNOT_DEACTIVATE_SELF`,
   `PAYMENT_EXCEEDS_BALANCE`, `NOT_AUTHENTICATED`, `INVALID_CREDENTIALS`,
   `SERVER_ERROR`) alongside
@@ -165,7 +163,7 @@ that way for anything new.
   - `errors.fields.*` translates known unique-constraint field names
     (`name`, `email`, `phone`, `barcode`, `sku`) for `DUPLICATE_VALUE`;
     `errors.status.*` translates status words (`PENDING`, `RECEIVED`,
-    ...) used inside `PURCHASE_NOT_PENDING` / `PRESCRIPTION_ALREADY_PROCESSED`.
+    ...) used inside `PURCHASE_NOT_PENDING`.
 
 ## Backend structure (`server/`)
 - `prisma/schema.prisma` — `Branch`, `User` (role enum, `isActive`),
@@ -215,7 +213,7 @@ that way for anything new.
   (`router.use(requireAuth)`), or per-route like `authRouter`'s `/me`.
 - `src/routes/` — one file per resource (`auth.ts`, `categories.ts`,
   `suppliers.ts`, `medicines.ts`, `stock.ts`, `sales.ts`, `purchases.ts`,
-  `prescriptions.ts`, `customers.ts`, `users.ts`, `reports.ts`,
+  `customers.ts`, `users.ts`, `reports.ts`,
   `notifications.ts`). Pattern for a new one: `Router()` + `zod` schema
   for the body + `asyncHandler` + a `toDto()` mapper that converts
   Decimals to numbers and shapes the response for the client. Mount it
@@ -252,13 +250,13 @@ that way for anything new.
   - `notifications.ts` — the `Notification` table is a *materialized
     view* of live conditions, not an event log. `GET /api/notifications`
     first calls `ensureNotifications()`, which re-derives the current
-    set of low-stock/out-of-stock medicines, critical/expired/expiring
-    batches, and pending prescriptions, then `upsert`s one row per
+    set of low-stock/out-of-stock medicines and critical/expired/expiring
+    batches, then `upsert`s one row per
     condition keyed by a stable `key` (`stock:<medicineId>`,
-    `expiry:<batchId>`, `rx:<prescriptionId>`) — the upsert's `update`
+    `expiry:<batchId>`) — the upsert's `update`
     is `{}` so an existing row's `read` state is never touched — and
     deletes the row for any key whose condition no longer holds (stock
-    replenished, batch cleared, prescription no longer PENDING). Only
+    replenished or a batch cleared). Only
     then does it return the current rows. `POST /:id/read`, `POST
     /read-all`, and `DELETE /:id` (dismiss — an actual delete here, not
     the usual soft-delete, since a notification is disposable) mutate
@@ -325,17 +323,14 @@ that way for anything new.
   via the shared `deductFefo` helper in `src/lib/fefo.ts`), 4 (Purchases
   — `server/src/routes/purchases.ts`, two-step create-then-receive flow;
   receiving creates batches and increments `Supplier.balance`), 5
-  (Prescriptions — `server/src/routes/prescriptions.ts`, mirrors
-  Purchases: create-then-complete instead of create-then-receive;
-  completing dispenses stock via the same `deductFefo` helper as Sales),
-  6 (Customers — `server/src/routes/customers.ts`, simple CRUD, no
-  stock/status workflow), 7 (Users & Staff —
+  (Customers — `server/src/routes/customers.ts`, simple CRUD, no
+  stock/status workflow), 6 (Users & Staff —
   `server/src/routes/users.ts`, CRUD + bcrypt password hashing +
   `toggle-status` with a guard against deactivating your own account),
-  8 (Dashboard/Sales/Expiry Tracking/Reports — `GET /api/batches`,
-  `GET /api/sales/:id`, and `server/src/routes/reports.ts`), 9
+  7 (Dashboard/Sales/Expiry Tracking/Reports — `GET /api/batches`,
+  `GET /api/sales/:id`, and `server/src/routes/reports.ts`), 8
   (Notifications — `server/src/routes/notifications.ts`, derived live
-  from stock/expiry/prescription state rather than a stored event log;
+  from stock/expiry state rather than a stored event log;
   POS customer-picker — `Sale.customerId`, makes Customers' purchase
   history and `GET /api/customers/:id/sales` real; Supplier payments —
   `SupplierPayment` ledger against `Supplier.balance`, `POST`/`GET

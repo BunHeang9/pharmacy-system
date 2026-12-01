@@ -6,7 +6,7 @@ more branches later).
 
 It covers day-to-day pharmacy work: selling at the counter, tracking
 stock per batch with expiry dates, managing medicines, categories,
-suppliers, purchases, customers and prescriptions, and reporting on
+suppliers, purchases, and customers, and reporting on
 sales and stock.
 
 This is a full-stack app in one repo: a Vue client (`src/`) and an
@@ -66,7 +66,7 @@ Suppliers (full create/edit/deactivate, enforcing the domain rules —
 e.g. you can't delete a category that still has medicines).
 
 **Still running on sample data** (`src/data/sampleData.ts`): Dashboard,
-POS, Purchases, Sales, Customers, Prescriptions, Inventory, Expiry
+POS, Purchases, Sales, Customers, Inventory, Expiry
 Tracking, Reports, Users & Staff, Notifications. Medicines from the API
 report `stock: 0` for now — per-batch stock tracking (FEFO, audit log)
 hasn't been built yet.
@@ -113,11 +113,6 @@ Inventory and Expiry Management
 - Identify low-stock medicines
 - Track medicine expiry dates and show upcoming expiry alerts
 - Maintain a history of stock movements
-Prescription Management
-- Record prescription and patient details
-- Add prescribed medicines and dosage instructions
-- Track prescription status
-- Record the pharmacist responsible for processing a prescription
 Customer Management
 - Add and update customer information
 - View customer purchase history
@@ -129,7 +124,7 @@ Staff and Access Management
 Expenses and Notifications
 - Record pharmacy expenses by category
 - View expense records
-- Show alerts for low stock, upcoming expiry dates, and pending prescriptions
+- Show alerts for low stock and upcoming expiry dates
 Reports
 - View sales reports
 - View inventory and stock movement reports

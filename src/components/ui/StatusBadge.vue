@@ -7,17 +7,16 @@ const { t, te } = useI18n()
 
 type BadgeVariant = 'default' | 'success' | 'warning' | 'danger' | 'info' | 'muted'
 
-// ໃຊ້ component ດຽວແທນ StockBadge / ExpiryBadge / PaymentBadge / PrescriptionBadge / RoleBadge
+// ໃຊ້ component ດຽວແທນ StockBadge / ExpiryBadge / PaymentBadge / RoleBadge
 const props = defineProps<{
   status: string
-  kind?: 'stock' | 'expiry' | 'payment' | 'prescription' | 'role' | 'movement'
+  kind?: 'stock' | 'expiry' | 'payment' | 'role' | 'movement'
 }>()
 
 const maps: Record<string, Record<string, BadgeVariant>> = {
   stock: { 'In Stock': 'success', 'Low Stock': 'warning', 'Out of Stock': 'danger' },
   expiry: { Safe: 'success', 'Expiring Soon': 'warning', Critical: 'danger', Expired: 'danger' },
   payment: { Paid: 'success', Pending: 'warning', Partial: 'info', Refunded: 'muted' },
-  prescription: { Pending: 'warning', Processing: 'info', Completed: 'success', Cancelled: 'danger' },
   role: {
     'Super Admin': 'danger',
     Admin: 'info',

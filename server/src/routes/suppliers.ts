@@ -30,11 +30,11 @@ const toDto = (s: any) => ({
   id: s.id, name: s.name, contact: s.contact, phone: s.phone, email: s.email,
   address: s.address, regNo: s.regNo, licenseNo: s.licenseNo,
   balance: Number(s.balance),
-  purchases: (s.purchases ?? []).reduce((sum: number, p: { total: any }) => sum + Number(p.total), 0),
+  purchases: (s.purchases ?? []).reduce((sum: number, p: { total: any; receivedTotal?: any }) => sum + Number(p.receivedTotal ?? p.total), 0),
   status: s.isActive ? 'Active' : 'Inactive',
 })
 
-const withReceivedPurchases = { purchases: { where: { status: 'RECEIVED' as const }, select: { total: true } } }
+const withReceivedPurchases = { purchases: { where: { status: { in: ['RECEIVED', 'PARTIALLY_RECEIVED'] as const } }, select: { total: true, receivedTotal: true } } }
 
 suppliersRouter.get('/', asyncHandler(async (_req, res) => {
   const rows = await prisma.supplier.findMany({
@@ -109,16 +109,34 @@ suppliersRouter.post('/:id/payments', asyncHandler(async (req, res) => {
     return
   }
 
-  const [payment, updatedSupplier] = await prisma.$transaction([
-    prisma.supplierPayment.create({
+  const { payment, updatedSupplier } = await prisma.$transaction(async (tx) => {
+    const payment = await tx.supplierPayment.create({
       data: { supplierId: supplier.id, amount, note: note || null, userId: req.user!.id },
-    }),
-    prisma.supplier.update({
+    })
+    let remaining = amount
+    const orders = await tx.purchase.findMany({
+      where: { supplierId: supplier.id, status: { in: ['RECEIVED', 'PARTIALLY_RECEIVED'] } },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, amountPaid: true, receivedTotal: true, total: true },
+    })
+    for (const order of orders) {
+      if (remaining <= 0) break
+      const due = Math.max(0, Math.min(Number(order.total), Number(order.receivedTotal)) - Number(order.amountPaid))
+      const allocated = Math.min(remaining, due)
+      if (allocated <= 0) continue
+      const paid = Number(order.amountPaid) + allocated
+      await tx.purchasePayment.create({ data: { purchaseId: order.id, amount: allocated, method: 'OTHER', note: note || 'Supplier account payment', userId: req.user!.id } })
+      await tx.purchase.update({ where: { id: order.id }, data: { amountPaid: paid, paymentStatus: paid >= Number(order.total) ? 'PAID' : 'PARTIAL' } })
+      await tx.purchaseAuditLog.create({ data: { purchaseId: order.id, userId: req.user!.id, action: 'PAYMENT', after: { allocated, supplierPaymentId: payment.id } } })
+      remaining -= allocated
+    }
+    const updatedSupplier = await tx.supplier.update({
       where: { id: supplier.id },
       data: { balance: { decrement: amount } },
       include: withReceivedPurchases,
-    }),
-  ])
+    })
+    return { payment, updatedSupplier }
+  })
 
   res.status(201).json({ payment: { id: payment.id, amount: Number(payment.amount), note: payment.note, date: payment.createdAt.toISOString() }, supplier: toDto(updatedSupplier) })
 }))

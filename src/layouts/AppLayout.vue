@@ -20,6 +20,7 @@ const { t, te } = useI18n()
 const sidebarOpen = ref(true)
 const search = ref('')
 const managementOpen = ref(true)
+const basicDataOpen = ref(true)
 onMounted(() => {
   notifications.load()
   settings.load()
@@ -57,13 +58,21 @@ const NAV_GROUPS = [
   },
 
   {
-    label: 'nav.groups.management',
+    label: 'nav.groups.catalogue',
     collapsible: true,
     items: [
       { to: '/medicines', label: 'nav.medicines', icon: '💊' },
       { to: '/categories', label: 'nav.categories', icon: '🗂' },
+      { to: '/medicine-types', label: 'nav.medicineTypes', icon: '🧾' },
+      { to: '/medicine-kinds', label: 'nav.medicineKinds', icon: '🧪' },
+      { to: '/units', label: 'nav.units', icon: '📏' },
       { to: '/suppliers', label: 'nav.suppliers', icon: '🏢' },
-      { to: '/sales', label: 'nav.sales', icon: '📄' },
+    ],
+  },
+  {
+    label: 'nav.groups.management',
+    collapsible: false,
+    items: [
       { to: '/customers', label: 'nav.customers', icon: '👥' },
     ],
   },
@@ -72,8 +81,7 @@ const NAV_GROUPS = [
     collapsible: false,
     items: [
       { to: '/purchases', label: 'nav.purchases', icon: '🛒' },
-      
-     
+      { to: '/sales', label: 'nav.sales', icon: '📄' },
     ],
   },
   {
@@ -81,7 +89,6 @@ const NAV_GROUPS = [
     collapsible: false,
     items: [
       { to: '/inventory', label: 'nav.inventory', icon: '📦' },
-      { to: '/expiry', label: 'nav.expiry', icon: '⏰' },
     ],
   },
   {
@@ -97,7 +104,7 @@ const NAV_GROUPS = [
   },
 ]
 // ໜ້າທີ່ Pharmacy Clerk ເຂົ້າບໍ່ໄດ້ — ເຊື່ອງອອກຈາກ sidebar (backend ກັນໄວ້ແລ້ວ, ນີ້ແມ່ນແຕ່ UX)
-const CLERK_HIDDEN_PATHS = ['/categories', '/suppliers', '/purchases',  '/reports', '/expenses', '/users', '/settings']
+const CLERK_HIDDEN_PATHS = ['/categories', '/medicine-types', '/medicine-kinds', '/units', '/suppliers', '/purchases',  '/reports', '/expenses', '/users', '/settings']
 
 const visibleNavGroups = computed(() => {
   const isClerk = auth.user?.role === 'PHARMACY_CLERK'
@@ -133,7 +140,8 @@ const userMenu = computed(() => [
     >
       <div class="flex items-center gap-2.5 px-4 h-14 border-b border-white/10 flex-shrink-0">
         <div class="w-8 h-8 bg-[#1d6fcd] rounded-lg flex items-center justify-center flex-shrink-0">
-          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <img v-if="settings.logoUrl" :src="settings.logoUrl" :alt="`${settings.shopName || 'Pharmacy'} logo`" class="h-full w-full rounded-lg bg-white object-contain p-0.5" />
+          <svg v-else class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path
               stroke-linecap="round"
               stroke-linejoin="round"
@@ -153,11 +161,11 @@ const userMenu = computed(() => [
           <button v-if="sidebarOpen && group.collapsible"
           type="button"
           class="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-all text-left text-slate-300 hover:bg-white/10 hover:text-white"
-          :aria-expanded="managementOpen"
-          @click="managementOpen = !managementOpen">
+          :aria-expanded="group.label === 'nav.groups.catalogue' ? basicDataOpen : managementOpen"
+          @click="group.label === 'nav.groups.catalogue' ? basicDataOpen = !basicDataOpen : managementOpen = !managementOpen">
             <span class="text-base leading-none w-5 text-center flex-shrink-0">⚙️</span>
             <span>{{ t(group.label) }}</span>
-            <span>{{ managementOpen ? '▲' : '▼' }}</span>
+            <span>{{ (group.label === 'nav.groups.catalogue' ? basicDataOpen : managementOpen) ? '▲' : '▼' }}</span>
           </button>
           <div
             v-else-if="sidebarOpen"
@@ -165,7 +173,7 @@ const userMenu = computed(() => [
           >
             {{ t(group.label) }}
           </div>
-          <div class="space-y-0.5" v-show="!group.collapsible || managementOpen">
+          <div class="space-y-0.5" v-show="!group.collapsible || (group.label === 'nav.groups.catalogue' ? basicDataOpen : managementOpen)">
             <RouterLink
               v-for="item in group.items"
               :key="item.to"

@@ -18,6 +18,8 @@ import StatusBadge from '@/components/ui/StatusBadge.vue'
 import Button from '@/components/ui/Button.vue'
 import TabsBar from '@/components/ui/TabsBar.vue'
 
+const props = withDefaults(defineProps<{ compact?: boolean }>(), { compact: false })
+
 interface BatchRow {
   id: string
   medicineId: string
@@ -116,7 +118,7 @@ async function onNotify(row: Row) {
 
 <template>
   <div class="space-y-5">
-    <PageHeader :title="t('pages.expiry.title')" :subtitle="t('pages.expiry.subtitle')">
+    <PageHeader v-if="!props.compact" :title="t('pages.expiry.title')" :subtitle="t('pages.expiry.subtitle')">
       <template #actions>
         <Button variant="outline">{{ t('common.exportReport') }}</Button>
       </template>

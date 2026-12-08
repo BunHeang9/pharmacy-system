@@ -7,6 +7,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { authRouter } from "./routes/auth";
 import { categoriesRouter } from "./routes/categories";
+import { catalogDataRouter } from "./routes/catalogData";
 import { suppliersRouter } from "./routes/suppliers";
 import { medicinesRouter } from "./routes/medicines";
 import { stockRouter } from "./routes/stock";
@@ -39,6 +40,7 @@ app.get("/api/health", async (_req, res) => {
 
 app.use("/api/auth", authRouter);
 app.use("/api/categories", categoriesRouter);
+app.use("/api/catalog-data", catalogDataRouter);
 app.use("/api/suppliers", suppliersRouter);
 app.use("/api/medicines", medicinesRouter);
 app.use("/api/sales", salesRouter);

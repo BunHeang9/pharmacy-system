@@ -32,6 +32,7 @@ model Setting {
   branch            Branch   @relation(fields: [branchId], references: [id])
 
   shopName          String   @default("")
+  logoUrl           String   @default("")
   phone             String   @default("")
   address           String   @default("")
   timezone          String   @default("Asia/Vientiane")
@@ -119,6 +120,23 @@ model Category {
   medicines Medicine[]
 }
 
+model MedicineType {
+  id        String   @id @default(cuid())
+  name      String
+  kind      String   @default("FORM")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([name, kind])
+}
+
+model Unit {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 model Supplier {
   id        String   @id @default(cuid())
   name      String
@@ -144,6 +162,7 @@ model Medicine {
   genericName          String
   brand                String?
   form                 String?
+  medicineClass        String?
   strength             String?
   unit                 String? @default("unit") //smallest unit (e.g., tablet, capsule, ml, g)
   packUnit             String?  // e.g., box, bottle, strip

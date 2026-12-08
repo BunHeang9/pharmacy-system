@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import api from '@/api/client'
 import { apiErrorMessage } from '@/lib/apiError'
 import { useToast } from '@/stores/toast'
+import { useAuth } from '@/stores/auth'
 import { useLocale, LOCALE_LABELS } from '@/stores/locale'
 import { useSettings } from '@/stores/settings'
 import { SUPPORTED_LOCALES, type LocaleCode } from '@/i18n'
@@ -19,10 +20,14 @@ import Button from '@/components/ui/Button.vue'
 
 const { t } = useI18n()
 const toast = useToast()
+const auth = useAuth()
 const locale = useLocale()
 const settings = useSettings()
 const loading = ref(false)
 const saving = ref(false)
+const uploadingLogo = ref(false)
+const logoFileInput = ref<HTMLInputElement | null>(null)
+const canManageLogo = computed(() => ['ADMIN', 'SUPER_ADMIN'].includes(auth.user?.role ?? ''))
 
 const TAB_VALUES = ['General', 'Sales & Tax', 'Alerts']
 const TABS = computed(() => TAB_VALUES.map((v) => ({ value: v, label: t(`pages.settings.tabs.${v}`) })))
@@ -33,6 +38,7 @@ const activeTab = ref('General')
 const form = reactive({
   // General
   shopName: '',
+  logoUrl: '',
   phone: '',
   address: '',
   timezone: 'Asia/Vientiane',
@@ -93,6 +99,39 @@ async function loadSettings() {
     loading.value = false
   }
 }
+
+async function uploadLogo(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+
+  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp']
+  if (!allowedTypes.includes(file.type)) {
+    toast.show('Choose a JPG, PNG, or WebP image', 'error')
+    input.value = ''
+    return
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    toast.show('Logo image must be 5 MB or smaller', 'error')
+    input.value = ''
+    return
+  }
+
+  uploadingLogo.value = true
+  try {
+    const { data } = await api.post<{ logoUrl: string }>('/settings/logo', file, {
+      headers: { 'Content-Type': file.type },
+    })
+    form.logoUrl = data.logoUrl
+    settings.logoUrl = data.logoUrl
+    toast.show('Pharmacy logo updated', 'success')
+  } catch (error) {
+    toast.show(apiErrorMessage(error, t) || 'Could not upload pharmacy logo', 'error')
+  } finally {
+    uploadingLogo.value = false
+    input.value = ''
+  }
+}
 onMounted(loadSettings)
 </script>
 <template>
@@ -108,6 +147,21 @@ onMounted(loadSettings)
     <!-- ============ General ============ -->
     <SectionCard v-if="activeTab === 'General'" :title="t('pages.settings.shopInformation')">
       <div class="p-5">
+        <div class="mb-5 flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+          <div class="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100 dark:bg-slate-800">
+            <img v-if="form.logoUrl" :src="form.logoUrl" :alt="`${form.shopName || 'Pharmacy'} logo`" class="h-full w-full object-contain" />
+            <span v-else class="text-xs text-slate-400">No logo</span>
+          </div>
+          <div class="min-w-0 flex-1">
+            <p class="font-medium text-slate-800 dark:text-slate-100">Pharmacy logo</p>
+            <p class="mt-1 text-xs text-slate-500">JPG, PNG, or WebP. Maximum file size: 5 MB.</p>
+            <template v-if="canManageLogo">
+              <input ref="logoFileInput" type="file" accept="image/jpeg,image/png,image/webp" class="hidden" @change="uploadLogo" />
+              <Button class="mt-3" size="sm" :disabled="uploadingLogo" @click="logoFileInput?.click()">{{uploadingLogo ? 'Uploading…' : form.logoUrl ? 'Change logo' : 'Upload logo'}}</Button>
+            </template>
+            <p v-else class="mt-2 text-xs text-slate-500">Ask an admin to change the pharmacy logo.</p>
+          </div>
+        </div>
         <FormGrid :cols="2">
           <TextInput v-model="form.shopName" :label="t('pages.settings.shopName')" />
           <TextInput v-model="form.phone" :label="t('common.phone')" />

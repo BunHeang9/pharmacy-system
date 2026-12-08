@@ -1,0 +1,1 @@
+ALTER TABLE "Setting" ADD COLUMN "logoUrl" TEXT NOT NULL DEFAULT '';

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { Package, AlertTriangle, XCircle, ArrowUpDown } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import api from '@/api/client'
@@ -7,6 +7,8 @@ import { useAuth } from '@/stores/auth'
 import { useToast } from '@/stores/toast'
 import { apiErrorMessage } from '@/lib/apiError'
 import { formatMoney } from '@/utils/money'
+import { useRoute, useRouter } from 'vue-router'
+import ExpiryView from '@/pages/ExpiryView.vue'
 
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatCard from '@/components/ui/StatCard.vue'
@@ -21,6 +23,7 @@ import Modal from '@/components/ui/Modal.vue'
 import FormGrid from '@/components/ui/FormGrid.vue'
 import TextInput from '@/components/ui/TextInput.vue'
 import SelectInput from '@/components/ui/SelectInput.vue'
+import TabsBar from '@/components/ui/TabsBar.vue'
 
 interface Medicine {
   id: string
@@ -40,6 +43,21 @@ interface Medicine {
 const { t } = useI18n()
 const toast = useToast()
 const auth = useAuth()
+const route = useRoute()
+const router = useRouter()
+const activeStockTab = ref(route.query.tab === 'expiry' ? 'expiry' : 'inventory')
+watch(() => route.query.tab, (tab) => {
+  activeStockTab.value = tab === 'expiry' ? 'expiry' : 'inventory'
+})
+const stockTabs = computed(() => [
+  { value: 'inventory', label: t('pages.inventory.title') },
+  { value: 'expiry', label: t('pages.expiry.title') },
+])
+
+function selectStockTab(tab: string) {
+  activeStockTab.value = tab
+  router.replace({ query: tab === 'expiry' ? { ...route.query, tab: 'expiry' } : {} })
+}
 
 // Pharmacy Clerk ເບິ່ງສະຕັອກໄດ້ ແຕ່ປັບສະຕັອກບໍ່ໄດ້ — backend ກັນໄວ້ແລ້ວ, ນີ້ແມ່ນເສີມ UX
 const canAdjust = computed(() => auth.user?.role !== 'PHARMACY_CLERK')
@@ -153,12 +171,24 @@ async function applyAdjustment() {
 
 <template>
   <div class="space-y-5">
-    <PageHeader :title="t('pages.inventory.title')" :subtitle="t('pages.inventory.subtitle')">
+    <PageHeader
+      :title="t(activeStockTab === 'expiry' ? 'pages.expiry.title' : 'pages.inventory.title')"
+      :subtitle="t(activeStockTab === 'expiry' ? 'pages.expiry.subtitle' : 'pages.inventory.subtitle')"
+    >
       <template #actions>
         <Button variant="outline">{{ t('common.exportReport') }}</Button>
       </template>
     </PageHeader>
 
+    <SectionCard class="overflow-hidden">
+      <div class="px-4 pt-2">
+        <TabsBar :model-value="activeStockTab" :tabs="stockTabs" @update:model-value="selectStockTab" />
+      </div>
+    </SectionCard>
+
+    <ExpiryView v-if="activeStockTab === 'expiry'" compact />
+
+    <template v-else>
     <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
       <StatCard
         :title="t('pages.inventory.totalStockValue')"
@@ -272,5 +302,6 @@ async function applyAdjustment() {
         </div>
       </div>
     </Modal>
+    </template>
   </div>
 </template>

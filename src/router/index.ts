@@ -41,6 +41,27 @@ const router = createRouter({
           meta: { title: "Categories" },
         },
         {
+          path: "medicine-types",
+          name: "medicineTypes",
+          component: () => import("@/pages/CatalogValuesView.vue"),
+          props: { kind: "types", typeMode: "CLASSIFICATION" },
+          meta: { title: "Medicine Types" },
+        },
+        {
+          path: "medicine-kinds",
+          name: "medicineKinds",
+          component: () => import("@/pages/CatalogValuesView.vue"),
+          props: { kind: "types", typeMode: "FORM" },
+          meta: { title: "Medicine Kinds" },
+        },
+        {
+          path: "units",
+          name: "units",
+          component: () => import("@/pages/CatalogValuesView.vue"),
+          props: { kind: "units" },
+          meta: { title: "Units" },
+        },
+        {
           path: "suppliers",
           name: "suppliers",
           component: () => import("@/pages/SuppliersView.vue"),
@@ -73,7 +94,7 @@ const router = createRouter({
         {
           path: "expiry",
           name: "expiry",
-          component: () => import("@/pages/ExpiryView.vue"),
+          redirect: { path: "/inventory", query: { tab: "expiry" } },
           meta: { title: "Expiry Tracking" },
         },
         {
@@ -120,6 +141,9 @@ const router = createRouter({
 // ໜ້າທີ່ Pharmacy Clerk ເຂົ້າບໍ່ໄດ້ — ຄືກັນກັບ CLERK_HIDDEN_PATHS ໃນ AppLayout.vue (backend ກັນໄວ້ແລ້ວ, ນີ້ແມ່ນເສີມ UX)
 const CLERK_BLOCKED_ROUTES = [
   "categories",
+  "medicineTypes",
+  "medicineKinds",
+  "units",
   "suppliers",
   "purchases",
   "reports",

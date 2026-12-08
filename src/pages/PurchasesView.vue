@@ -68,11 +68,17 @@ const page = ref(1)
 const pageSize = 10
 
 const showEditor = ref(false)
+const showDiscardModal = ref(false)
 const showReceive = ref(false)
 const showDetail = ref(false)
+const showPaymentModal = ref(false)
+const showCancelModal = ref(false)
 const editing = ref<Purchase | null>(null)
 const selected = ref<Purchase | null>(null)
+const cancelTarget = ref<Purchase | null>(null)
 const busy = ref(false)
+const paymentAmount = ref('')
+const paymentMethod = ref<'CASH' | 'CARD' | 'QR' | 'OTHER'>('CASH')
 const dirty = ref(false)
 const scanBarcode = ref('')
 const supplierSearch = ref('')
@@ -165,7 +171,15 @@ function blankLine(): LineForm {
 }
 
 function closeEditor() {
-  if (dirty.value && !window.confirm('Discard unsaved purchase changes?')) return
+  if (dirty.value) {
+    showDiscardModal.value = true
+    return
+  }
+  showEditor.value = false
+  dirty.value = false
+}
+function discardEditorChanges() {
+  showDiscardModal.value = false
   showEditor.value = false
   dirty.value = false
 }
@@ -466,26 +480,56 @@ async function reverseReceipt(receipt: any) {
     toast.show(apiErrorMessage(error, t) || 'Could not reverse receipt', 'error')
   }
 }
+function openPaymentModal() {
+  if (!selected.value) return
+  paymentAmount.value = ''
+  paymentMethod.value = 'CASH'
+  showPaymentModal.value = true
+}
 async function addPayment() {
   if (!selected.value) return
-  const amount = Number(window.prompt('Payment amount (₭)'))
-  if (!Number.isFinite(amount) || amount <= 0) return
+  const amount = Number(paymentAmount.value)
+  const remaining = Math.max(0, selected.value.total - selected.value.amountPaid)
+  if (!Number.isFinite(amount) || amount <= 0) {
+    toast.show('Enter a payment amount greater than zero', 'error')
+    return
+  }
+  if (amount > remaining) {
+    toast.show(`Payment cannot exceed the remaining balance of ${money(remaining)}`, 'error')
+    return
+  }
+  const purchase = selected.value
+  busy.value = true
   try {
-    await api.post(`/purchases/${selected.value.id}/payments`, { amount, method: 'CASH' })
-    await openDetail(selected.value)
+    await api.post(`/purchases/${purchase.id}/payments`, { amount, method: paymentMethod.value })
+    showPaymentModal.value = false
+    await openDetail(purchase)
     await load()
     toast.show('Payment recorded', 'success')
   } catch (error) {
     toast.show(apiErrorMessage(error, t) || 'Could not record payment', 'error')
+  } finally {
+    busy.value = false
   }
 }
-async function cancel(purchase: Purchase) {
-  if (!window.confirm(`Cancel ${purchase.purchaseNo}?`)) return
+function requestCancel(purchase: Purchase) {
+  cancelTarget.value = purchase
+  showCancelModal.value = true
+}
+async function cancel() {
+  const purchase = cancelTarget.value
+  if (!purchase) return
+  busy.value = true
   try {
     await api.delete(`/purchases/${purchase.id}`)
+    showCancelModal.value = false
+    cancelTarget.value = null
     await load()
+    toast.show('Purchase order cancelled', 'success')
   } catch (error) {
     toast.show(apiErrorMessage(error, t) || 'Could not cancel order', 'error')
+  } finally {
+    busy.value = false
   }
 }
 
@@ -729,7 +773,7 @@ const money = formatMoney
                     <button title="Print / PDF" @click="printPO(p)">
                       <Printer class="w-4 h-4"/>
                     </button>
-                    <button v-if="['DRAFT','ORDERED'].includes(p.status)" title="Cancel" @click="cancel(p)">
+                    <button v-if="['DRAFT','ORDERED'].includes(p.status)" title="Cancel" @click="requestCancel(p)">
                       <Trash2 class="w-4 h-4 text-red-500"/>
                     </button>
                   </div>
@@ -949,6 +993,15 @@ const money = formatMoney
         </div>
       </div>
     </Modal>
+    <Modal v-model:open="showDiscardModal" title="Discard unsaved changes?" size="sm" :close-on-backdrop="false">
+      <div class="space-y-5">
+        <p class="text-sm leading-6 text-slate-600 dark:text-slate-300">Your changes to this purchase order have not been saved. If you discard them, they will be lost.</p>
+        <div class="flex justify-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-700">
+          <Button variant="outline" @click="showDiscardModal=false">Keep editing</Button>
+          <Button variant="danger" @click="discardEditorChanges">Discard changes</Button>
+        </div>
+      </div>
+    </Modal>
     <Modal v-model:open="showNewSupplier" title="Add supplier" size="md">
       <div class="space-y-3">
         <label class="block text-sm">
@@ -1010,68 +1063,147 @@ const money = formatMoney
         </div>
       </div>
     </Modal>
-    <Modal v-model:open="showDetail" :title="`Purchase · ${selected?.purchaseNo||''}`" size="xl">
-      <div v-if="selected" class="space-y-3">
-        <div class="grid gap-2 text-sm md:grid-cols-3">
-          <div>
-            Supplier:
-            <b>
-              {{selected.supplier}}
-            </b>
+    <Modal v-model:open="showDetail" :title="`Purchase order  /  ${selected?.purchaseNo||''}`" size="2xl">
+      <div v-if="selected" class="space-y-6">
+        <section class="grid gap-3 sm:grid-cols-3">
+          <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900/50">
+            <p class="text-xs font-medium uppercase tracking-wide text-slate-500">Order total</p>
+            <p class="mt-1 text-xl font-bold text-slate-900 dark:text-white">{{money(selected.total)}}</p>
           </div>
-          <div>
-            Status:
-            <b>
-              {{stateLabel(selected.status)}}
-            </b>
+          <div class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 dark:border-emerald-900 dark:bg-emerald-950/30">
+            <p class="text-xs font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Received value</p>
+            <p class="mt-1 text-xl font-bold text-emerald-900 dark:text-emerald-100">{{money(selected.receivedTotal)}}</p>
           </div>
-          <div>
-            Created by:
-            <b>
-              {{selected.createdBy}}
-            </b>
+          <div class="rounded-xl border border-amber-200 bg-amber-50/70 p-4 dark:border-amber-900 dark:bg-amber-950/30">
+            <p class="text-xs font-medium uppercase tracking-wide text-amber-700 dark:text-amber-300">Unpaid balance</p>
+            <p class="mt-1 text-xl font-bold text-amber-900 dark:text-amber-100">{{money(Math.max(0,selected.receivedTotal-selected.amountPaid))}}</p>
           </div>
-          <div>
-            Order date: {{selected.date}}
+        </section>
+
+        <section class="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+          <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h4 class="font-semibold text-slate-900 dark:text-white">Order details</h4>
+              <p class="mt-0.5 text-xs text-slate-500">Supplier, schedule, and current status</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <span class="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 dark:bg-blue-950/50 dark:text-blue-300">{{stateLabel(selected.status)}}</span>
+              <span class="rounded-full bg-violet-50 px-3 py-1 text-xs font-semibold text-violet-700 dark:bg-violet-950/50 dark:text-violet-300">Payment: {{selected.paymentStatus}}</span>
+            </div>
           </div>
-          <div>
-            Expected: {{selected.expectedDelivery||'—'}}
+          <dl class="grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div><dt class="text-xs text-slate-500">Supplier</dt><dd class="mt-1 font-semibold text-slate-900 dark:text-slate-100">{{selected.supplier||'—'}}</dd></div>
+            <div><dt class="text-xs text-slate-500">Order date</dt><dd class="mt-1 font-medium text-slate-800 dark:text-slate-200">{{selected.date}}</dd></div>
+            <div><dt class="text-xs text-slate-500">Expected delivery</dt><dd class="mt-1 font-medium text-slate-800 dark:text-slate-200">{{selected.expectedDelivery||'Not set'}}</dd></div>
+            <div><dt class="text-xs text-slate-500">Created by</dt><dd class="mt-1 font-medium text-slate-800 dark:text-slate-200">{{selected.createdBy||'—'}}</dd></div>
+          </dl>
+        </section>
+
+        <section class="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
+          <div class="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
+            <div>
+              <h4 class="font-semibold text-slate-900 dark:text-white">Items</h4>
+              <p class="text-xs text-slate-500">{{selected.itemDetails?.length||0}} purchase line(s)</p>
+            </div>
           </div>
-          <div>
-            Payment: {{selected.paymentStatus}}
+          <div v-if="selected.itemDetails?.length" class="overflow-x-auto">
+            <table class="w-full min-w-[650px] text-sm">
+              <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-900/60">
+                <tr><th class="px-4 py-3">Medicine</th><th class="px-4 py-3">Quantity</th><th class="px-4 py-3 text-right">Purchase unit cost</th><th class="px-4 py-3 text-right">Line total</th></tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+                <tr v-for="i in selected.itemDetails" :key="i.id" class="text-slate-700 dark:text-slate-200">
+                  <td class="px-4 py-3"><p class="font-semibold text-slate-900 dark:text-white">{{i.medicine}}</p><p class="mt-0.5 text-xs text-slate-500">Pack: {{i.purchaseUnit}} · {{i.conversionFactor}} base units per pack</p></td>
+                  <td class="px-4 py-3">{{i.quantity}} {{i.purchaseUnit}}<span v-if="i.freeQuantity" class="ml-1 text-xs text-emerald-700 dark:text-emerald-300">+ {{i.freeQuantity}} free</span><p class="mt-0.5 text-xs text-slate-500">{{(i.quantity+i.freeQuantity)*i.conversionFactor}} base units total</p></td>
+                  <td class="px-4 py-3 text-right tabular-nums"><span class="font-medium">{{money(i.unitCost)}}</span><span class="mt-0.5 block text-xs text-slate-500">per {{i.purchaseUnit}}</span></td>
+                  <td class="px-4 py-3 text-right font-semibold tabular-nums">{{money(i.lineTotal)}}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else class="px-4 py-6 text-center text-sm text-slate-500">No item details available.</p>
+        </section>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-4 dark:bg-slate-900/50">
+          <p class="text-sm text-slate-600 dark:text-slate-300">Paid {{money(selected.amountPaid)}} of {{money(selected.receivedTotal)}}</p>
+          <Button v-if="selected.status==='RECEIVED'||selected.status==='PARTIALLY_RECEIVED'" size="sm" @click="openPaymentModal">Record payment</Button>
+        </div>
+
+        <div class="grid gap-5 lg:grid-cols-2">
+          <section class="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+            <div class="mb-3 flex items-center justify-between"><h4 class="font-semibold text-slate-900 dark:text-white">Receipts</h4><span class="text-xs text-slate-500">{{selected.receipts?.length||0}}</span></div>
+            <div v-if="selected.receipts?.length" class="space-y-2">
+              <div v-for="r in selected.receipts" :key="r.id" class="flex items-center justify-between gap-3 rounded-lg bg-slate-50 p-3 dark:bg-slate-900/50">
+                <div><p class="text-sm font-medium text-slate-800 dark:text-slate-200">{{money(r.total)}} <span :class="r.reversedAt?'text-rose-600':'text-emerald-600'">{{r.reversedAt?'Reversed':'Posted'}}</span></p><p class="mt-1 text-xs text-slate-500">{{new Date(r.createdAt).toLocaleString()}}</p></div>
+                <Button v-if="!r.reversedAt&&(auth.user?.role==='ADMIN'||auth.user?.role==='SUPER_ADMIN')" size="sm" variant="outline" @click="reverseReceipt(r)">Reverse</Button>
+              </div>
+            </div>
+            <p v-else class="rounded-lg bg-slate-50 px-3 py-4 text-center text-sm text-slate-500 dark:bg-slate-900/50">No receipts yet.</p>
+          </section>
+
+          <section class="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+            <div class="mb-3 flex items-center justify-between"><h4 class="font-semibold text-slate-900 dark:text-white">Payments</h4><span class="text-xs text-slate-500">{{selected.payments?.length||0}}</span></div>
+            <div v-if="selected.payments?.length" class="space-y-2">
+              <div v-for="p in selected.payments" :key="p.id" class="flex items-center justify-between gap-3 rounded-lg bg-slate-50 p-3 dark:bg-slate-900/50">
+                <p class="text-xs text-slate-500">{{new Date(p.createdAt).toLocaleString()}} · {{p.method}}</p><p class="text-sm font-semibold tabular-nums text-slate-900 dark:text-white">{{money(Number(p.amount))}}</p>
+              </div>
+            </div>
+            <p v-else class="rounded-lg bg-slate-50 px-3 py-4 text-center text-sm text-slate-500 dark:bg-slate-900/50">No payments recorded.</p>
+          </section>
+        </div>
+
+        <section class="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+          <div class="mb-4 flex items-center justify-between"><div><h4 class="font-semibold text-slate-900 dark:text-white">Activity history</h4><p class="mt-0.5 text-xs text-slate-500">Purchase actions and changes</p></div><span class="text-xs text-slate-500">{{selected.auditLogs?.length||0}} events</span></div>
+          <div v-if="selected.auditLogs?.length" class="space-y-0">
+            <div v-for="(a,index) in selected.auditLogs" :key="a.id" class="relative flex gap-3 pb-4 last:pb-0">
+              <div class="relative flex w-3 shrink-0 justify-center"><span class="mt-1.5 h-2.5 w-2.5 rounded-full bg-blue-500 ring-4 ring-blue-50 dark:ring-blue-950"></span><span v-if="index<selected.auditLogs.length-1" class="absolute top-4 h-full w-px bg-slate-200 dark:bg-slate-700"></span></div>
+              <div class="flex flex-1 flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><p class="text-sm font-medium text-slate-800 dark:text-slate-200">{{a.action}} <span class="font-normal text-slate-500">by {{a.user?.name||'Unknown user'}}</span></p><time class="text-xs text-slate-500">{{new Date(a.createdAt).toLocaleString()}}</time></div>
+            </div>
+          </div>
+          <p v-else class="text-sm text-slate-500">No activity recorded.</p>
+        </section>
+      </div>
+    </Modal>
+    <Modal v-model:open="showPaymentModal" title="Record supplier payment" size="md" :close-on-backdrop="false">
+      <form v-if="selected" class="space-y-5" @submit.prevent="addPayment">
+        <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900/50">
+          <p class="text-xs font-medium uppercase tracking-wide text-slate-500">Purchase order</p>
+          <p class="mt-1 font-semibold text-slate-900 dark:text-white">{{selected.purchaseNo}} <span class="font-normal text-slate-500">· {{selected.supplier}}</span></p>
+          <div class="mt-3 flex items-center justify-between border-t border-slate-200 pt-3 text-sm dark:border-slate-700">
+            <span class="text-slate-500">Balance remaining</span>
+            <span class="font-bold tabular-nums text-slate-900 dark:text-white">{{money(Math.max(0,selected.total-selected.amountPaid))}}</span>
           </div>
         </div>
-        <div v-for="i in selected.itemDetails" :key="i.id" class="rounded-lg border border-slate-200 dark:border-slate-700 p-2 text-sm">
-          {{i.medicine}} · {{i.quantity}} {{i.purchaseUnit}} + {{i.freeQuantity}} free · ×{{i.conversionFactor}} · {{money(i.unitCost)}} each = {{money(i.lineTotal)}}
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-200">
+          Payment amount (₭)
+          <input v-model="paymentAmount" type="number" min="0.01" :max="Math.max(0,selected.total-selected.amountPaid)" step="0.01" required autofocus placeholder="Enter amount" class="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base tabular-nums text-slate-900 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-600 dark:bg-slate-800 dark:text-white"/>
+        </label>
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-200">
+          Payment method
+          <select v-model="paymentMethod" class="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-600 dark:bg-slate-800 dark:text-white">
+            <option value="CASH">Cash</option>
+            <option value="CARD">Card</option>
+            <option value="QR">QR payment</option>
+            <option value="OTHER">Other</option>
+          </select>
+        </label>
+        <div class="flex justify-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-700">
+          <Button type="button" variant="outline" :disabled="busy" @click="showPaymentModal=false">Cancel</Button>
+          <Button type="submit" :disabled="busy || !paymentAmount || Number(paymentAmount)<=0 || Number(paymentAmount)>Math.max(0,selected.total-selected.amountPaid)">{{busy?'Saving…':'Save payment'}}</Button>
         </div>
-        <div class="flex items-center justify-end gap-3 text-right font-bold">
-          Total {{money(selected.total)}} · received {{money(selected.receivedTotal)}} · unpaid {{money(Math.max(0,selected.receivedTotal-selected.amountPaid))}}
-          <Button v-if="selected.status==='RECEIVED'||selected.status==='PARTIALLY_RECEIVED'" size="sm" @click="addPayment">
-            Record payment
-          </Button>
+      </form>
+    </Modal>
+    <Modal v-model:open="showCancelModal" title="Cancel purchase order?" size="md" :close-on-backdrop="false">
+      <div v-if="cancelTarget" class="space-y-5">
+        <div class="rounded-xl border border-rose-200 bg-rose-50 p-4 dark:border-rose-900 dark:bg-rose-950/30">
+          <p class="font-semibold text-rose-900 dark:text-rose-200">{{cancelTarget.purchaseNo}}</p>
+          <p class="mt-1 text-sm text-rose-800 dark:text-rose-300">{{cancelTarget.supplier}}</p>
+          <p class="mt-3 text-sm text-rose-800 dark:text-rose-300">This will mark the order as cancelled. You will no longer be able to receive goods against it.</p>
         </div>
-        <h4 class="font-semibold">
-          Receipts
-        </h4>
-        <div v-for="r in selected.receipts" :key="r.id" class="flex items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 p-2 text-xs">
-          <span>
-            {{new Date(r.createdAt).toLocaleString()}} · {{money(r.total)}} · {{r.reversedAt?'Reversed':'Posted'}}
-          </span>
-          <Button v-if="!r.reversedAt&&(auth.user?.role==='ADMIN'||auth.user?.role==='SUPER_ADMIN')" size="sm" variant="outline" @click="reverseReceipt(r)">
-            Reverse
-          </Button>
-        </div>
-        <h4 class="font-semibold">
-          Payments
-        </h4>
-        <div v-for="p in selected.payments" :key="p.id" class="text-xs text-slate-500">
-          {{new Date(p.createdAt).toLocaleString()}} · {{money(Number(p.amount))}} · {{p.method}}
-        </div>
-        <h4 class="font-semibold">
-          Audit history
-        </h4>
-        <div v-for="a in selected.auditLogs" :key="a.id" class="text-xs text-slate-500">
-          {{new Date(a.createdAt).toLocaleString()}} · {{a.action}} · {{a.user?.name}}
+        <p v-if="cancelTarget.amountPaid>0" class="text-sm text-amber-700 dark:text-amber-300">This order has a recorded payment of {{money(cancelTarget.amountPaid)}}. Reconcile the payment before cancelling.</p>
+        <div class="flex justify-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-700">
+          <Button variant="outline" :disabled="busy" @click="showCancelModal=false">Keep order</Button>
+          <Button variant="danger" :disabled="busy || cancelTarget.amountPaid>0" @click="cancel">{{busy?'Cancelling…':'Cancel order'}}</Button>
         </div>
       </div>
     </Modal>

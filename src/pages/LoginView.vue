@@ -18,10 +18,12 @@ const error = ref('')
 
 // ໜ້ານີ້ຍັງບໍ່ login ຈຶ່ງໃຊ້ /settings/public (ບໍ່ຕ້ອງ login) — ສະເພາະຊື່ຮ້ານ, ບໍ່ແມ່ນຂໍ້ມູນທັງໝົດ
 const shopName = ref('')
+const logoUrl = ref('')
 onMounted(async () => {
   try {
     const { data } = await api.get('/settings/public')
     shopName.value = data.shopName
+    logoUrl.value = data.logoUrl || ''
   } catch {
     // ບໍ່ມີບັນຫາ — ຕົກລົງໃຊ້ຄ່າ default ໃນ template
   }
@@ -57,7 +59,8 @@ async function handleSubmit() {
       <div class="bg-white/10 backdrop-blur-md rounded-2xl p-8 border border-white/20 shadow-2xl">
         <div class="flex flex-col items-center mb-8">
           <div class="w-16 h-16 bg-white rounded-2xl flex items-center justify-center shadow-lg mb-4">
-            <svg class="w-9 h-9 text-[#1d6fcd]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <img v-if="logoUrl" :src="logoUrl" :alt="`${shopName || 'Pharmacy'} logo`" class="h-full w-full rounded-2xl object-contain p-1" />
+            <svg v-else class="w-9 h-9 text-[#1d6fcd]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path
                 stroke-linecap="round"
                 stroke-linejoin="round"

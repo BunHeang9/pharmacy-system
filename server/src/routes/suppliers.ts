@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { prisma } from '../prisma'
 import { requireAuth, requireRole, NOT_CLERK } from '../middleware/auth'
@@ -34,7 +35,12 @@ const toDto = (s: any) => ({
   status: s.isActive ? 'Active' : 'Inactive',
 })
 
-const withReceivedPurchases = { purchases: { where: { status: { in: ['RECEIVED', 'PARTIALLY_RECEIVED'] as const } }, select: { total: true, receivedTotal: true } } }
+const withReceivedPurchases = {
+  purchases: {
+    where: { status: { in: ['RECEIVED', 'PARTIALLY_RECEIVED'] } },
+    select: { total: true, receivedTotal: true },
+  },
+} satisfies Prisma.SupplierInclude
 
 suppliersRouter.get('/', asyncHandler(async (_req, res) => {
   const rows = await prisma.supplier.findMany({

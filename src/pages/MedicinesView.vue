@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, type Ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { Plus, Eye, Edit2, Trash2, Pill } from 'lucide-vue-next'
+import { Plus, Eye, Edit2, Trash2, Pill, Barcode, ImagePlus, Upload, X } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import api from '@/api/client'
 import { useAuth } from '@/stores/auth'
@@ -34,6 +34,7 @@ interface Medicine {
   supplier: string | null
   supplierId: string | null
   form: string
+  medicineClass: string | null
   strength: string
   unit: string
   packUnit: string
@@ -60,23 +61,29 @@ const auth = useAuth()
 // ບໍ່ໃຫ້ Pharmacy Clerk ເພີ່ມ/ແກ້ໄຂ/ລຶບຢາ — backend ກັນໄວ້ແລ້ວ, ນີ້ແມ່ນເສີມ UX
 const canEdit = computed(() => auth.user?.role !== 'PHARMACY_CLERK')
 
-const DOSAGE_FORMS = ['Tablet', 'Capsule', 'Inhaler', 'Syrup', 'Injection', 'Cream', 'Drops']
-const opts = (arr: string[]) => arr.map((v) => ({ value: v, label: v }))
-
 const medicines = ref<Medicine[]>([])
 const categories = ref<Option[]>([])
 const suppliers = ref<Option[]>([])
+const medicineTypes = ref<Option[]>([])
+const classifications = ref<Option[]>([])
+const units = ref<Option[]>([])
 const loading = ref(false)
 
 async function loadAll() {
   loading.value = true
   try {
-    const [medsRes, catsRes] = await Promise.all([
+    const [medsRes, catsRes, typesRes, classesRes, unitsRes] = await Promise.all([
       api.get<Medicine[]>('/medicines'),
       api.get<Option[]>('/categories'),
+      api.get<Option[]>('/catalog-data/types', { params: { kind: 'FORM' } }),
+      api.get<Option[]>('/catalog-data/types', { params: { kind: 'CLASSIFICATION' } }),
+      api.get<Option[]>('/catalog-data/units'),
     ])
     medicines.value = medsRes.data
     categories.value = catsRes.data
+    medicineTypes.value = typesRes.data
+    classifications.value = classesRes.data
+    units.value = unitsRes.data
 
     // Pharmacy Clerk ເຫັນ /suppliers ບໍ່ໄດ້ (backend ກັນໄວ້) — ບໍ່ຕ້ອງການເນື່ອງຈາກລາວເພີ່ມ/ແກ້ໄຂຢາບໍ່ໄດ້ຢູ່ແລ້ວ
     if (canEdit.value) {
@@ -94,6 +101,7 @@ onMounted(loadAll)
 const search = ref('')
 const categoryFilter = ref((route.query.category as string) || 'All Categories')
 const formFilter = ref('All Forms')
+const classificationFilter = ref('All Types')
 
 const showAdd = ref(false)
 const editing = ref<Medicine | null>(null)
@@ -107,17 +115,22 @@ const categoryFilterOptions = computed(() => [
 ])
 const formFilterOptions = computed(() => [
   { value: 'All Forms', label: t('pages.medicines.allForms') },
-  ...DOSAGE_FORMS.map((v) => ({ value: v, label: t(`pages.medicines.forms.${v}`) })),
+  ...medicineTypes.value.map((item) => ({ value: item.name, label: item.name })),
+])
+const classificationFilterOptions = computed(() => [
+  { value: 'All Types', label: 'All Types' },
+  ...classifications.value.map((item) => ({ value: item.name, label: item.name })),
 ])
 
 const filtered = computed(() =>
   medicines.value.filter((m) => {
     if (search.value) {
       const q = search.value.toLowerCase()
-      if (!m.name.toLowerCase().includes(q) && !m.generic.toLowerCase().includes(q)) return false
+      if (![m.name, m.generic, m.form, m.medicineClass ?? '', m.strength, m.brand].some((value) => value.toLowerCase().includes(q))) return false
     }
     if (categoryFilter.value !== 'All Categories' && m.category !== categoryFilter.value) return false
     if (formFilter.value !== 'All Forms' && m.form !== formFilter.value) return false
+    if (classificationFilter.value !== 'All Types' && m.medicineClass !== classificationFilter.value) return false
     return true
   }),
 )
@@ -151,6 +164,7 @@ const blankForm = {
   name: '', generic: '', brand: '',
   categoryId: '', supplierId: '',
   form: 'Tablet', strength: '', unit: 'tablet', manufacturer: '',
+  medicineClass: '',
   barcode: '', sku: '',
   purchasePrice: '', sellingPrice: '', taxRate: '', minStock: '',
   packUnit: '',
@@ -162,9 +176,12 @@ const newMed = reactive({ ...blankForm })
 const imageFile = ref<File | null>(null)
 const imagePreview = ref('')
 const imageInput = ref<HTMLInputElement | null>(null)
+const imageDragging = ref(false)
+const imageToView = ref<{ src: string; alt: string } | null>(null)
 const barcodeImageFile = ref<File | null>(null)
 const barcodeImagePreview = ref('')
 const barcodeImageInput = ref<HTMLInputElement | null>(null)
+const barcodeImageDragging = ref(false)
 
 function clearProductImageSelection() {
   if (imagePreview.value.startsWith('blob:')) URL.revokeObjectURL(imagePreview.value)
@@ -185,39 +202,66 @@ function clearSelectedImage() {
   clearBarcodeImageSelection()
 }
 
-function onBarcodeImageSelected(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+function selectUploadedImage(
+  file: File | undefined,
+  input: HTMLInputElement | undefined,
+  fileState: Ref<File | null>,
+  previewState: Ref<string>,
+) {
   if (!file) return
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
-    toast.show(t('toasts.medicines.invalidImageType'), 'error')
-    input.value = ''
-    return
-  }
-  if (barcodeImagePreview.value.startsWith('blob:')) URL.revokeObjectURL(barcodeImagePreview.value)
-  barcodeImageFile.value = file
-  barcodeImagePreview.value = URL.createObjectURL(file)
-}
-
-function onImageSelected(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!file) return
-
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
     toast.show(t('toasts.medicines.invalidImageType'), 'error')
-    input.value = ''
+    if (input) input.value = ''
     return
   }
   if (file.size > 5 * 1024 * 1024) {
     toast.show(t('toasts.medicines.imageTooLarge'), 'error')
-    input.value = ''
+    if (input) input.value = ''
     return
   }
+  if (previewState.value.startsWith('blob:')) URL.revokeObjectURL(previewState.value)
+  fileState.value = file
+  previewState.value = URL.createObjectURL(file)
+}
 
-  clearProductImageSelection()
-  imageFile.value = file
-  imagePreview.value = URL.createObjectURL(file)
+function selectBarcodeImage(file?: File, input?: HTMLInputElement) {
+  selectUploadedImage(file, input, barcodeImageFile, barcodeImagePreview)
+}
+
+function onBarcodeImageSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  selectBarcodeImage(input.files?.[0], input)
+}
+
+function onBarcodeImageDrop(event: DragEvent) {
+  barcodeImageDragging.value = false
+  selectBarcodeImage(event.dataTransfer?.files[0])
+}
+
+function onBarcodeImageDragLeave(event: DragEvent) {
+  const target = event.currentTarget
+  if (target instanceof HTMLElement && event.relatedTarget instanceof Node && target.contains(event.relatedTarget)) return
+  barcodeImageDragging.value = false
+}
+
+function onImageSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  selectUploadedImage(input.files?.[0], input, imageFile, imagePreview)
+}
+
+function onImageDrop(event: DragEvent) {
+  imageDragging.value = false
+  selectUploadedImage(event.dataTransfer?.files[0], undefined, imageFile, imagePreview)
+}
+
+function onImageDragLeave(event: DragEvent) {
+  const target = event.currentTarget
+  if (target instanceof HTMLElement && event.relatedTarget instanceof Node && target.contains(event.relatedTarget)) return
+  imageDragging.value = false
+}
+
+function openImagePreview(src: string | null | undefined, alt: string) {
+  if (src) imageToView.value = { src, alt }
 }
 
 onBeforeUnmount(clearSelectedImage)
@@ -239,6 +283,7 @@ function openEdit(m: Medicine) {
     categoryId: m.categoryId,
     supplierId: m.supplierId ?? '',
     form: m.form,
+    medicineClass: m.medicineClass ?? '',
     strength: m.strength,
     manufacturer: m.manufacturer,
     packUnit: m.packUnit ?? '',
@@ -273,6 +318,7 @@ async function saveMedicine() {
     categoryId: newMed.categoryId,
     supplierId: newMed.supplierId || null,
     form: newMed.form,
+    medicineClass: newMed.medicineClass || null,
     strength: newMed.strength,
     manufacturer: newMed.manufacturer,
     packUnit: newMed.packUnit,
@@ -353,13 +399,14 @@ const money = formatMoney
         <SearchInput v-model="search" :placeholder="t('pages.medicines.searchPlaceholder')" />
         <SelectInput v-model="categoryFilter" :options="categoryFilterOptions" />
         <SelectInput v-model="formFilter" :options="formFilterOptions" />
+        <SelectInput v-model="classificationFilter" :options="classificationFilterOptions" />
         <span class="text-xs text-slate-500 dark:text-slate-400 ml-auto">{{ t('pages.medicines.medicinesFound', { n: filtered.length }) }}</span>
       </div>
 
       <DataTable
         :headers="[
           t('pages.medicines.colMedicineName'), t('pages.medicines.colGenericName'), t('common.category'),
-          t('pages.medicines.colBrand'), t('pages.medicines.colForm'), t('pages.medicines.colStrength'),
+          t('pages.medicines.colBrand'), t('pages.medicines.colForm'), 'Type', t('pages.medicines.colStrength'),
           t('pages.medicines.colPurchasePerUnit'), t('pages.medicines.colSellingPerUnit'), t('pages.dashboard.minStock'),
           t('common.actions'),
         ]"
@@ -380,6 +427,7 @@ const money = formatMoney
           <TableCell><Badge variant="muted">{{ m.category }}</Badge></TableCell>
           <TableCell><span class="text-sm text-slate-600 dark:text-slate-300">{{ m.brand }}</span></TableCell>
           <TableCell><span class="text-sm text-slate-600 dark:text-slate-300">{{ m.form }}</span></TableCell>
+          <TableCell><Badge v-if="m.medicineClass" variant="muted">{{ m.medicineClass }}</Badge><span v-else class="text-xs text-slate-400">—</span></TableCell>
           <TableCell><span class="font-mono text-xs text-slate-600 dark:text-slate-300">{{ m.strength }}</span></TableCell>
           <TableCell><span class="font-mono text-sm">{{ money(m.purchasePrice) }}</span></TableCell>
           <TableCell><span class="font-mono text-sm font-medium text-slate-800 dark:text-slate-100">{{ money(m.sellingPrice) }}</span></TableCell>
@@ -425,17 +473,11 @@ const money = formatMoney
         <div>
           <h4 class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide mb-3">{{ t('pages.medicines.sectionProductDetails') }}</h4>
           <FormGrid :cols="3">
-            <SelectInput v-model="newMed.form" :label="t('pages.medicines.dosageForm')" :options="opts(DOSAGE_FORMS).map((o) => ({ value: o.value, label: t(`pages.medicines.forms.${o.value}`) }))" />
+            <SelectInput v-model="newMed.form" :label="t('pages.medicines.dosageForm')" :options="medicineTypes.map((item) => ({ value: item.name, label: item.name }))" />
+            <SelectInput v-model="newMed.medicineClass" label="Type" :options="[{ value: '', label: 'Not classified' }, ...classifications.map((item) => ({ value: item.name, label: item.name }))]" />
             <TextInput v-model="newMed.strength" :label="t('pages.medicines.colStrength')" placeholder="e.g. 500mg" />
             <TextInput v-model="newMed.manufacturer" :label="t('pages.medicines.manufacturer')" placeholder="e.g. GSK" />
-            <TextInput v-model="newMed.unit" label="Smallest unit (e.g. tablet)" placeholder="tablet" />
-            <TextInput v-model="newMed.packUnit" label="Pack unit (e.g. box)" placeholder="box" />
-            <TextInput
-              v-model="newMed.unitsPerPack"
-              label="Units per pack"
-              type="number"
-              placeholder="1"
-            />
+            <SelectInput v-model="newMed.unit" label="Stock base unit (count each)" :options="units.map((item) => ({ value: item.name, label: item.name }))" />
             <SelectInput
               v-model="newMed.supplierId"
               :label="t('common.supplier')"
@@ -443,11 +485,76 @@ const money = formatMoney
             />
             <TextInput v-model="newMed.barcode" :label="t('pages.medicines.barcode')" placeholder="8901030865068" />
             <TextInput v-model="newMed.sku" :label="t('pages.medicines.sku')" placeholder="AMX-500-CAP" />
+            <div class="grid gap-3 md:col-span-3 md:grid-cols-2">
             <div class="space-y-2">
-              <label for="medicine-barcode-image" class="block text-xs font-medium text-slate-700 dark:text-slate-300">Barcode image</label>
-              <input id="medicine-barcode-image" ref="barcodeImageInput" type="file" accept="image/jpeg,image/png,image/webp" class="w-full text-sm" @change="onBarcodeImageSelected" />
-              <img v-if="barcodeImagePreview || editing?.barcodeImageUrl" :src="barcodeImagePreview || editing?.barcodeImageUrl || ''" alt="Barcode preview" class="h-16 max-w-48 object-contain" />
-              <p class="text-xs text-slate-400">Upload a barcode picture (JPG, PNG, or WebP; max 5 MB).</p>
+              <label for="medicine-barcode-image" class="block text-xs font-medium text-slate-700 dark:text-slate-300">{{ t('pages.medicines.barcodeImage') }}</label>
+              <input
+                id="medicine-barcode-image"
+                ref="barcodeImageInput"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                class="sr-only"
+                tabindex="-1"
+                :aria-label="t('pages.medicines.barcodeImage')"
+                @change="onBarcodeImageSelected"
+              />
+              <div
+                v-if="!barcodeImageFile"
+                role="button"
+                tabindex="0"
+                class="flex min-h-16 cursor-pointer items-center gap-2 rounded-xl border-2 border-dashed px-3 py-2 text-left transition-colors"
+                :class="barcodeImageDragging
+                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-500/10'
+                  : 'border-slate-200 bg-slate-50 hover:border-blue-400 hover:bg-blue-50/60 dark:border-slate-700 dark:bg-slate-800/60 dark:hover:border-blue-500 dark:hover:bg-blue-500/10'"
+                @click="barcodeImageInput?.click()"
+                @keydown.enter.prevent="barcodeImageInput?.click()"
+                @keydown.space.prevent="barcodeImageInput?.click()"
+                @dragenter.prevent="barcodeImageDragging = true"
+                @dragover.prevent="barcodeImageDragging = true"
+                @dragleave.prevent="onBarcodeImageDragLeave"
+                @drop.prevent="onBarcodeImageDrop"
+              >
+                <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+                  <Barcode v-if="!barcodeImageDragging" class="h-4 w-4" />
+                  <Upload v-else class="h-4 w-4" />
+                </div>
+                <div class="min-w-0 flex-1">
+                  <p class="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    {{ barcodeImageFile ? t('pages.medicines.barcodeImageSelected') : t('pages.medicines.barcodeImagePrompt') }}
+                  </p>
+                  <p class="mt-0.5 text-[11px] leading-tight text-slate-500 dark:text-slate-400">{{ t('pages.medicines.barcodeImageHint') }}</p>
+                </div>
+                <span class="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                  <Upload class="h-3 w-3" />
+                  {{ t('pages.medicines.chooseImage') }}
+                </span>
+              </div>
+              <div
+                v-if="barcodeImageFile || editing?.barcodeImageUrl"
+                class="relative flex min-h-24 items-center justify-center rounded-lg border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-800"
+              >
+                <button
+                  type="button"
+                  class="flex w-full cursor-zoom-in items-center justify-center"
+                  :aria-label="t('pages.medicines.barcodeImagePreview')"
+                  @click="openImagePreview(barcodeImagePreview || editing?.barcodeImageUrl, t('pages.medicines.barcodeImagePreview'))"
+                >
+                  <img
+                    :src="barcodeImagePreview || editing?.barcodeImageUrl || ''"
+                    :alt="t('pages.medicines.barcodeImagePreview')"
+                    class="h-auto max-h-64 w-full object-contain"
+                  />
+                </button>
+                <button
+                  v-if="barcodeImageFile"
+                  type="button"
+                  class="absolute right-1 top-1 rounded-full bg-white/90 p-1 text-slate-500 shadow-sm transition-colors hover:bg-red-50 hover:text-red-600 dark:bg-slate-800/90 dark:text-slate-300 dark:hover:bg-red-500/10 dark:hover:text-red-300"
+                  :aria-label="t('pages.medicines.removeBarcodeImage')"
+                  @click.stop="clearBarcodeImageSelection"
+                >
+                  <X class="h-3 w-3" />
+                </button>
+              </div>
             </div>
             <div class="space-y-2">
               <label for="medicine-image" class="block text-xs font-medium text-slate-700 dark:text-slate-300">{{ t('pages.medicines.image') }}</label>
@@ -456,16 +563,69 @@ const money = formatMoney
                 ref="imageInput"
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
-                class="w-full text-sm text-slate-600 dark:text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:text-xs file:font-medium file:text-blue-700"
+                class="sr-only"
+                tabindex="-1"
+                :aria-label="t('pages.medicines.image')"
                 @change="onImageSelected"
               />
-              <img
-                v-if="imagePreview || editing?.imageUrl"
-                :src="imagePreview || editing?.imageUrl || ''"
-                :alt="t('pages.medicines.imagePreview')"
-                class="h-16 w-16 rounded-lg object-cover"
-              />
-              <p class="text-xs text-slate-400">{{ t('pages.medicines.imageHint') }}</p>
+              <div
+                v-if="!imageFile"
+                role="button"
+                tabindex="0"
+                class="flex min-h-16 cursor-pointer items-center gap-2 rounded-xl border-2 border-dashed px-3 py-2 text-left transition-colors"
+                :class="imageDragging
+                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-500/10'
+                  : 'border-slate-200 bg-slate-50 hover:border-blue-400 hover:bg-blue-50/60 dark:border-slate-700 dark:bg-slate-800/60 dark:hover:border-blue-500 dark:hover:bg-blue-500/10'"
+                @click="imageInput?.click()"
+                @keydown.enter.prevent="imageInput?.click()"
+                @keydown.space.prevent="imageInput?.click()"
+                @dragenter.prevent="imageDragging = true"
+                @dragover.prevent="imageDragging = true"
+                @dragleave.prevent="onImageDragLeave"
+                @drop.prevent="onImageDrop"
+              >
+                <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+                  <ImagePlus v-if="!imageDragging" class="h-4 w-4" />
+                  <Upload v-else class="h-4 w-4" />
+                </div>
+                <div class="min-w-0 flex-1">
+                  <p class="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    {{ imageFile ? t('pages.medicines.imageSelected') : t('pages.medicines.imagePrompt') }}
+                  </p>
+                  <p class="mt-0.5 text-[11px] leading-tight text-slate-500 dark:text-slate-400">{{ t('pages.medicines.imageHint') }}</p>
+                </div>
+                <span class="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                  <Upload class="h-3 w-3" />
+                  {{ t('pages.medicines.chooseImage') }}
+                </span>
+              </div>
+              <div
+                v-if="imageFile || editing?.imageUrl"
+                class="relative flex min-h-24 items-center justify-center rounded-lg border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-800"
+              >
+                <button
+                  type="button"
+                  class="flex w-full cursor-zoom-in items-center justify-center"
+                  :aria-label="t('pages.medicines.imagePreview')"
+                  @click="openImagePreview(imagePreview || editing?.imageUrl, t('pages.medicines.imagePreview'))"
+                >
+                  <img
+                    :src="imagePreview || editing?.imageUrl || ''"
+                    :alt="t('pages.medicines.imagePreview')"
+                    class="h-auto max-h-64 w-full rounded object-contain"
+                  />
+                </button>
+                <button
+                  v-if="imageFile"
+                  type="button"
+                  class="absolute right-1 top-1 rounded-full bg-white/90 p-1 text-slate-500 shadow-sm transition-colors hover:bg-red-50 hover:text-red-600 dark:bg-slate-800/90 dark:text-slate-300 dark:hover:bg-red-500/10 dark:hover:text-red-300"
+                  :aria-label="t('pages.medicines.removeImage')"
+                  @click.stop="clearProductImageSelection"
+                >
+                  <X class="h-3 w-3" />
+                </button>
+              </div>
+            </div>
             </div>
           </FormGrid>
         </div>
@@ -492,6 +652,17 @@ const money = formatMoney
       </div>
     </Modal>
 
+    <Modal
+      :open="imageToView !== null"
+      :title="t('pages.medicines.imageViewerTitle')"
+      size="2xl"
+      @update:open="(open) => !open && (imageToView = null)"
+    >
+      <div v-if="imageToView" class="flex min-h-40 items-center justify-center rounded-lg bg-slate-50 p-2 dark:bg-slate-900">
+        <img :src="imageToView.src" :alt="imageToView.alt" class="max-h-[75vh] max-w-full object-contain" />
+      </div>
+    </Modal>
+
     <!-- ລາຍລະອຽດຢາ -->
     <Modal :open="viewMed !== null" :title="t('pages.medicines.medicineDetails')" size="lg" @update:open="(v) => !v && (viewMed = null)">
       <div v-if="viewMed" class="space-y-5">
@@ -505,7 +676,7 @@ const money = formatMoney
               <h2 class="text-lg font-bold text-slate-800 dark:text-slate-100 font-display">{{ viewMed.name }}</h2>
             </div>
             <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">{{ viewMed.generic }} · {{ viewMed.brand }}</p>
-            <p class="text-xs text-slate-400 mt-1">{{ viewMed.form }} · {{ viewMed.strength }} · {{ viewMed.category }}</p>
+            <p class="text-xs text-slate-400 mt-1">{{ viewMed.form }} · {{ viewMed.strength }} · {{ viewMed.category }}<span v-if="viewMed.medicineClass"> · {{ viewMed.medicineClass }}</span></p>
           </div>
           <div class="text-right">
             <div class="text-2xl font-bold text-slate-800 dark:text-slate-100 font-display">{{ money(viewMed.sellingPrice) }}</div>
